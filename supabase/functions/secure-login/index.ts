@@ -103,7 +103,7 @@ Deno.serve(async (req: Request) => {
 
     // ── Fetch user (full columns for either username or barcode lookup) ────────
     const selectCols =
-      "id, username, password_hash, quick_pin_hash, is_active, failed_login_count, locked_until, display_name, role, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at, hierarchy_level, forening_id, distrikt_id";
+      "id, username, password_hash, quick_pin_hash, is_active, failed_login_count, locked_until, display_name, role, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at, hierarchy_level, forening_id, distrikt_id, hidden_pages";
 
     let user: Record<string, unknown> | null = null;
     let userError: unknown = null;
@@ -229,6 +229,7 @@ Deno.serve(async (req: Request) => {
       hierarchy_level: user.hierarchy_level ?? null,
       forening_id: user.forening_id ?? null,
       distrikt_id: user.distrikt_id ?? null,
+      hidden_pages: Array.isArray(user.hidden_pages) ? user.hidden_pages : [],
     };
 
     return json({ user: appUser, token }, 200);

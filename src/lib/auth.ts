@@ -109,6 +109,7 @@ function appUserFromDb(user: Record<string, unknown>): AppUser {
     hierarchy_level: user.hierarchy_level as AppUser["hierarchy_level"] | undefined,
     forening_id: (user.forening_id as string | null) ?? null,
     distrikt_id: (user.distrikt_id as string | null) ?? null,
+    hidden_pages: Array.isArray(user.hidden_pages) ? (user.hidden_pages as string[]) : [],
   };
 }
 

@@ -6,7 +6,6 @@ import {
   KeyRound,
   User,
   Hash,
-  Bell,
   ArrowLeftRight,
   Delete,
   ScanBarcode,
@@ -29,7 +28,6 @@ import { getQueueLength as getOfflineQueueLength } from "@/lib/offline-queue";
 import { getRecentErrors, initErrorCapture } from "@/lib/error-capture";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { PushNotificationSetup } from "@/components/push-notification-setup";
 import { toast } from "sonner";
 import { Progress } from "@/components/ui/progress";
 
@@ -403,21 +401,6 @@ function SettingsPage() {
               />
             </div>
           </div>
-        </div>
-
-        <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-4 sm:p-6 shadow-[var(--shadow-sm)]">
-          <div className="mb-4 flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-              <Bell className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="font-semibold">Push-notiser</h2>
-              <p className="text-xs text-coop-gray-900">
-                Få aviseringar direkt på enheten när uppgifter tilldelas eller deadlines nalkas.
-              </p>
-            </div>
-          </div>
-          <PushNotificationSetup />
         </div>
 
         <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-4 sm:p-6 shadow-[var(--shadow-sm)]">

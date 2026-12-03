@@ -59,6 +59,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   supabase,
+  HIDEABLE_PAGES,
   type AppUser,
   type Store,
   type UserGroup,
@@ -801,6 +802,7 @@ function AccountsPage() {
       store_id: editUser.assignedStoreIds[0] ?? null,
       forening_id: editUser.forening_id ?? null,
       distrikt_id: editUser.distrikt_id ?? null,
+      ...(isAdmin ? { hidden_pages: editUser.hidden_pages ?? [] } : {}),
     };
     if (editBarcode.trim()) updates.barcode_id = editBarcode.trim();
     else if (editBarcode === "") updates.barcode_id = null;
@@ -2484,6 +2486,42 @@ function AccountsPage() {
                   </p>
                 </div>
               </div>
+              {isAdmin && (
+                <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
+                  <div>
+                    <Label className="text-sm font-medium">Dolda sidor</Label>
+                    <p className="text-xs text-coop-gray-900">
+                      Markera sidor som ska döljas för denna användare i navbar och på översikten.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {HIDEABLE_PAGES.map((page) => {
+                      const isHidden = (editUser.hidden_pages ?? []).includes(page.path);
+                      return (
+                        <label
+                          key={page.path}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={isHidden}
+                            onCheckedChange={(checked) => {
+                              setEditUser((u) => {
+                                if (!u) return null;
+                                const current = u.hidden_pages ?? [];
+                                const next = checked
+                                  ? Array.from(new Set([...current, page.path]))
+                                  : current.filter((p) => p !== page.path);
+                                return { ...u, hidden_pages: next };
+                              });
+                            }}
+                          />
+                          <span>{page.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {error && (
                 <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   {error}

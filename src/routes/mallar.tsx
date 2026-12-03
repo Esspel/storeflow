@@ -516,7 +516,9 @@ function MallarPage() {
   const [bulkTaskConfigs, setBulkTaskConfigs] = useState<BulkTaskConfig[]>([]);
   const [bulkCreating, setBulkCreating] = useState(false);
   const [allUsers, setAllUsers] = useState<AppUser[]>([]);
-  const [allGroups, setAllGroups] = useState<UserGroup[]>([]);
+  const [allGroups, setAllGroups] = useState<
+    (UserGroup & { members?: { user_id: string }[] })[]
+  >([]);
   // Scheduled users per date: date → Map<userId, { start: string; end: string }[]>
   const [scheduledUsersByDate, setScheduledUsersByDate] = useState<
     Record<string, Map<string, { start: string; end: string }[]>>
@@ -661,7 +663,10 @@ function MallarPage() {
       supabase.from("stores").select("*").order("name"),
       supabase.from("template_stores").select("template_id, store_id"),
       supabase.from("app_users").select("id, display_name, role, store_id").order("display_name"),
-      supabase.from("user_groups").select("id, name, store_id").order("name"),
+      supabase
+        .from("user_groups")
+        .select("id, name, store_id, members:user_group_members(user_id)")
+        .order("name"),
       supabase.from("template_packages").select("*, items:template_package_items(*)").order("name"),
     ]);
 
@@ -696,7 +701,7 @@ function MallarPage() {
     setTemplates(filtered);
     setAllStores((storesRes.data ?? []) as Store[]);
     setAllUsers((usersRes.data ?? []) as AppUser[]);
-    setAllGroups((groupsRes.data ?? []) as UserGroup[]);
+    setAllGroups((groupsRes.data ?? []) as (UserGroup & { members?: { user_id: string }[] })[]);
     setPackages((packagesRes.data ?? []) as TemplatePackage[]);
 
     // Load delivery entries for the flow + supplier pickers
@@ -1887,7 +1892,7 @@ function MallarPage() {
       setBulkCreateOpen(false);
       setSelectedTemplateIds(new Set());
       if (skippedDueToDependency.length > 0) {
-        toast.warning(
+        toast.error(
           `${skippedDueToDependency.length} mall${skippedDueToDependency.length !== 1 ? "ar" : ""} hoppades över: ${skippedDueToDependency.join(", ")}. Beroende uppgift saknades — skapa beroendets mall i samma batch.`,
         );
       }
@@ -5644,6 +5649,44 @@ function MallarPage() {
               Förfallodatum, tid och prioritet hämtas direkt från mallen. Välj vem som ska tilldelas
               varje uppgift.
             </p>
+            {(() => {
+              const missingDeps = bulkTaskConfigs
+                .map((cfg) => {
+                  const tmpl = templates.find((t) => t.id === cfg.templateId);
+                  const depTitle = (
+                    tmpl as (ChecklistTemplate & { depends_on_template_title?: string }) | undefined
+                  )?.depends_on_template_title;
+                  if (!tmpl || !depTitle) return null;
+                  const inBatch = bulkTaskConfigs.some((c) => {
+                    const t = templates.find((x) => x.id === c.templateId);
+                    return t && t.title.toLowerCase() === depTitle.toLowerCase();
+                  });
+                  return inBatch ? null : { title: tmpl.title, dependsOn: depTitle };
+                })
+                .filter((x): x is { title: string; dependsOn: string } => x !== null);
+              if (missingDeps.length === 0) return null;
+              return (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-xs text-destructive"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      Fel: Beroende mallar saknas i batchen
+                    </p>
+                    <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                      {missingDeps.map((m, i) => (
+                        <li key={i}>
+                          <strong>{m.title}</strong> beror på <strong>{m.dependsOn}</strong> som
+                          inte ligger i batchen.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              );
+            })()}
             {bulkTaskConfigs.map((cfg, idx) => {
               const tmpl = templates.find((t) => t.id === cfg.templateId);
               if (!tmpl) return null;
@@ -5785,7 +5828,7 @@ function MallarPage() {
                                 "text-xs gap-1",
                                 status === "batch"
                                   ? "border-green-400 text-green-700 bg-green-50"
-                                  : "border-orange-400 text-orange-700 bg-orange-50",
+                                  : "border-destructive/50 text-destructive bg-destructive/10",
                               )}
                             >
                               <Link2 className="h-3 w-3" />
@@ -6172,12 +6215,38 @@ function MallarPage() {
                                 <Checkbox
                                   checked={cfg.assigneeGroupIds.includes(g.id)}
                                   onCheckedChange={(checked) => {
-                                    const ids = checked
+                                    const nextGroupIds = checked
                                       ? [...cfg.assigneeGroupIds, g.id]
                                       : cfg.assigneeGroupIds.filter((id) => id !== g.id);
+                                    const memberIds = (g.members ?? []).map((m) => m.user_id);
+                                    let nextUserIds = cfg.assigneeUserIds;
+                                    if (checked) {
+                                      nextUserIds = Array.from(
+                                        new Set([...cfg.assigneeUserIds, ...memberIds]),
+                                      );
+                                    } else {
+                                      const removeSet = new Set(memberIds);
+                                      const keepSet = new Set(
+                                        nextGroupIds.flatMap(
+                                          (gid) =>
+                                            storeGroups
+                                              .find((sg) => sg.id === gid)
+                                              ?.members?.map((m) => m.user_id) ?? [],
+                                        ),
+                                      );
+                                      nextUserIds = cfg.assigneeUserIds.filter(
+                                        (uid) => !removeSet.has(uid) || keepSet.has(uid),
+                                      );
+                                    }
                                     setBulkTaskConfigs((prev) =>
                                       prev.map((c, i) =>
-                                        i === idx ? { ...c, assigneeGroupIds: ids } : c,
+                                        i === idx
+                                          ? {
+                                              ...c,
+                                              assigneeGroupIds: nextGroupIds,
+                                              assigneeUserIds: nextUserIds,
+                                            }
+                                          : c,
                                       ),
                                     );
                                   }}

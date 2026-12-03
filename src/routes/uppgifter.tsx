@@ -449,6 +449,37 @@ function SwipeableCard({
   );
 }
 
+type UserGroupWithMembers = UserGroup & { members?: { user_id: string }[] };
+
+function toggleGroupWithMembers(
+  gid: string,
+  currentGroupIds: string[],
+  currentUserIds: string[],
+  groups: UserGroupWithMembers[],
+): { assigneeGroupIds: string[]; assigneeUserIds: string[] } {
+  const isAdding = !currentGroupIds.includes(gid);
+  const nextGroupIds = isAdding
+    ? [...currentGroupIds, gid]
+    : currentGroupIds.filter((id) => id !== gid);
+  const memberIds = groups.find((g) => g.id === gid)?.members?.map((m) => m.user_id) ?? [];
+
+  if (isAdding) {
+    return {
+      assigneeGroupIds: nextGroupIds,
+      assigneeUserIds: Array.from(new Set([...currentUserIds, ...memberIds])),
+    };
+  }
+
+  const removeSet = new Set(memberIds);
+  const keepSet = new Set(
+    nextGroupIds.flatMap((id) => groups.find((g) => g.id === id)?.members?.map((m) => m.user_id) ?? []),
+  );
+  return {
+    assigneeGroupIds: nextGroupIds,
+    assigneeUserIds: currentUserIds.filter((uid) => !removeSet.has(uid) || keepSet.has(uid)),
+  };
+}
+
 function AssigneePicker({
   users,
   groups,
@@ -552,7 +583,7 @@ function TasksPage() {
     enabled: !!user,
   });
   const tasks = tasksQuery.data ?? tasksState;
-  const [groups, setGroups] = useState<UserGroup[]>([]);
+  const [groups, setGroups] = useState<UserGroupWithMembers[]>([]);
   const [stores, setStores] = useState<StoreType[]>([]);
   const [templates, setTemplates] = useState<
     (ChecklistTemplate & {
@@ -997,10 +1028,10 @@ function TasksPage() {
         });
       supabase
         .from("user_groups")
-        .select("*")
+        .select("*, members:user_group_members(user_id)")
         .eq("store_id", activeStore.id)
         .then(({ data }) => {
-          if (data) setGroups(data as UserGroup[]);
+          if (data) setGroups(data as UserGroupWithMembers[]);
         });
     } else {
       supabase
@@ -1012,9 +1043,9 @@ function TasksPage() {
         });
       supabase
         .from("user_groups")
-        .select("*")
+        .select("*, members:user_group_members(user_id)")
         .then(({ data }) => {
-          if (data) setGroups(data as UserGroup[]);
+          if (data) setGroups(data as UserGroupWithMembers[]);
         });
     }
 
@@ -5553,9 +5584,7 @@ function TasksPage() {
                     onToggleGroup={(gid) =>
                       setNewTask((p) => ({
                         ...p,
-                        assigneeGroupIds: p.assigneeGroupIds.includes(gid)
-                          ? p.assigneeGroupIds.filter((id) => id !== gid)
-                          : [...p.assigneeGroupIds, gid],
+                        ...toggleGroupWithMembers(gid, p.assigneeGroupIds, p.assigneeUserIds, groups),
                       }))
                     }
                   />
@@ -6354,10 +6383,10 @@ function TasksPage() {
                       onToggleGroup={(gid) =>
                         setEditForm((p) => {
                           if (!p) return p;
-                          const ids = p.assigneeGroupIds.includes(gid)
-                            ? p.assigneeGroupIds.filter((id) => id !== gid)
-                            : [...p.assigneeGroupIds, gid];
-                          return { ...p, assigneeGroupIds: ids };
+                          return {
+                            ...p,
+                            ...toggleGroupWithMembers(gid, p.assigneeGroupIds, p.assigneeUserIds, groups),
+                          };
                         })
                       }
                     />
@@ -6520,11 +6549,16 @@ function TasksPage() {
                         prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid],
                       )
                     }
-                    onToggleGroup={(gid) =>
-                      setFutureBulkAssigneeGroupIds((prev) =>
-                        prev.includes(gid) ? prev.filter((id) => id !== gid) : [...prev, gid],
-                      )
-                    }
+                    onToggleGroup={(gid) => {
+                      const next = toggleGroupWithMembers(
+                        gid,
+                        futureBulkAssigneeGroupIds,
+                        futureBulkAssigneeUserIds,
+                        groups,
+                      );
+                      setFutureBulkAssigneeGroupIds(next.assigneeGroupIds);
+                      setFutureBulkAssigneeUserIds(next.assigneeUserIds);
+                    }}
                   />
                 </div>
                 <div className="flex gap-2">

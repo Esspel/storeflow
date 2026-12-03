@@ -2618,9 +2618,9 @@ function SchemaPage() {
         </div>
       </div>
 
-      {/* Stats bar */}
+      {/* Stats bar — hidden on mobile */}
       {activeImport && (
-        <div className="grid grid-cols-2 gap-3 border-b border-border/40 bg-coop-gray-100/50 px-6 py-3 sm:grid-cols-4">
+        <div className="hidden gap-3 border-b border-border/40 bg-coop-gray-100/50 px-6 py-3 sm:grid sm:grid-cols-4">
           <StatPill
             icon={<Users className="h-4 w-4" />}
             label="Arbetar idag"
@@ -2639,48 +2639,6 @@ function SchemaPage() {
             value={String(absentToday)}
             tone={absentToday > 0 ? "warning" : "default"}
           />
-        </div>
-      )}
-
-      {/* Softone Go import disclaimer */}
-      {selectedWeekImport && (
-        <div className="flex items-start gap-3 border-b border-coop-blue-300 bg-coop-blue-100 px-6 py-3">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-coop-gron-700" />
-          <p className="text-xs font-medium text-coop-gray-900">
-            Schemat i Storeflow är baserat på en import från Softone Go och ska inte ses som en
-            definitiv källa till sanning.{" "}
-            <span className="font-medium">
-              Importerat:{" "}
-              {new Date(selectedWeekImport.imported_at).toLocaleString("sv-SE", {
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-          </p>
-        </div>
-      )}
-
-      {/* Delivery plan disclaimer */}
-      {activeWeekPlan && (
-        <div className="flex items-start gap-3 border-b border-coop-orange-300 bg-coop-orange-100 px-6 py-3">
-          <Truck className="mt-0.5 h-4 w-4 shrink-0 text-coop-gron-700" />
-          <p className="text-xs font-medium text-coop-gray-900">
-            Leveransplanen är baserad på en importerad mall och ska inte ses som definitiv
-            information.{" "}
-            <span className="font-medium">
-              Importerad:{" "}
-              {new Date(activeWeekPlan.imported_at).toLocaleString("sv-SE", {
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-          </p>
         </div>
       )}
 
@@ -2972,7 +2930,7 @@ function SchemaPage() {
                 )}
               </h2>
               {viewMode === "day" && (
-                <p className="text-xs text-coop-gray-900">
+                <p className="hidden sm:block text-xs text-coop-gray-900">
                   {workingToday} arbetar · {absentToday > 0 ? `${absentToday} frånvaro · ` : ""}
                   {totalStaff - workingToday - absentToday} lediga
                   {todayDeliveries.length > 0 && ` · ${todayDeliveries.length} leveranser`}
@@ -3070,51 +3028,118 @@ function SchemaPage() {
             </div>
           )}
 
-          {/* ── MOBILE LEVERANSER VIEW (below sm) ───────────────────────────── */}
+          {/* ── MOBILE LEVERANSER & UPPGIFTER VIEW (below sm) ─────────────────── */}
           {viewMode === "day" && (
-            <div className="sm:hidden mb-4">
-              {deliveryEntries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/60 bg-coop-gray-100 py-14 text-center">
-                  <Truck className="mb-3 h-8 w-8 text-coop-gray-900/30" />
-                  <p className="text-sm font-medium text-coop-gray-900">
-                    Ingen leveransplan importerad
-                  </p>
-                  <p className="mt-1 text-xs text-coop-gray-900/70">
-                    Importera en CSV-fil för att se leveranserna
-                  </p>
-                </div>
-              ) : todayDeliveries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/60 bg-coop-gray-100 py-14 text-center">
-                  <Truck className="mb-3 h-8 w-8 text-coop-gray-900/30" />
-                  <p className="text-sm font-medium text-coop-gray-900">Inga leveranser idag</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {todayDeliveries.map((d) => {
-                    const c = flowColor(d.flow_name, d.supplier);
-                    const label = flowDisplayName(d.flow_name, d.supplier);
-                    return (
-                      <div
-                        key={d.id}
-                        className="flex items-center gap-3 rounded-2xl border border-border/60 bg-coop-gray-100 px-4 py-3"
-                        style={{ borderLeftWidth: 4, borderLeftColor: c.text }}
-                      >
-                        <Truck className="h-5 w-5 shrink-0" style={{ color: c.text }} />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-coop-gray-900">{label}</p>
-                          {d.supplier && <p className="text-xs text-coop-gray-900">{d.supplier}</p>}
-                        </div>
-                        <span
-                          className="text-sm font-mono font-bold shrink-0"
-                          style={{ color: c.text }}
+            <div className="sm:hidden mb-4 space-y-4">
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-coop-gray-900">
+                  Leveranser
+                </h3>
+                {deliveryEntries.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/60 bg-coop-gray-100 py-10 text-center">
+                    <Truck className="mb-2 h-7 w-7 text-coop-gray-900/30" />
+                    <p className="text-sm font-medium text-coop-gray-900">
+                      Ingen leveransplan importerad
+                    </p>
+                    <p className="mt-1 text-xs text-coop-gray-900/70">
+                      Importera en CSV-fil för att se leveranserna
+                    </p>
+                  </div>
+                ) : todayDeliveries.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/60 bg-coop-gray-100 py-8 text-center">
+                    <Truck className="mb-2 h-7 w-7 text-coop-gray-900/30" />
+                    <p className="text-sm font-medium text-coop-gray-900">Inga leveranser idag</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {todayDeliveries.map((d) => {
+                      const c = flowColor(d.flow_name, d.supplier);
+                      const label = flowDisplayName(d.flow_name, d.supplier);
+                      return (
+                        <div
+                          key={d.id}
+                          className="flex items-center gap-3 rounded-2xl border border-border/60 bg-coop-gray-100 px-4 py-3"
+                          style={{ borderLeftWidth: 4, borderLeftColor: c.text }}
                         >
-                          {d.delivery_time}
-                        </span>
+                          <Truck className="h-5 w-5 shrink-0" style={{ color: c.text }} />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-semibold text-coop-gray-900">{label}</p>
+                            {d.supplier && <p className="text-xs text-coop-gray-900">{d.supplier}</p>}
+                          </div>
+                          <span
+                            className="text-sm font-mono font-bold shrink-0"
+                            style={{ color: c.text }}
+                          >
+                            {d.delivery_time}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-coop-gray-900">
+                  Uppgiftstider
+                </h3>
+                {(() => {
+                  const mobileDayTasks = scheduleTasks
+                    .filter((t) => t.due_date && toLocalDateStr(t.due_date) === currentDate)
+                    .sort(
+                      (a, b) =>
+                        new Date(a.due_date!).getTime() - new Date(b.due_date!).getTime(),
+                    );
+                  if (mobileDayTasks.length === 0) {
+                    return (
+                      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/60 bg-coop-gray-100 py-8 text-center">
+                        <Timer className="mb-2 h-7 w-7 text-coop-gray-900/30" />
+                        <p className="text-sm font-medium text-coop-gray-900">
+                          Inga uppgifter idag
+                        </p>
                       </div>
                     );
-                  })}
-                </div>
-              )}
+                  }
+                  return (
+                    <div className="space-y-2">
+                      {mobileDayTasks.map((task) => {
+                        const dueTime = new Date(task.due_date!).toTimeString().slice(0, 5);
+                        const isLate =
+                          task.status === "late" || new Date(task.due_date!) < new Date();
+                        return (
+                          <div
+                            key={task.id}
+                            className={cn(
+                              "flex items-center gap-3 rounded-2xl border bg-coop-gray-100 px-4 py-3",
+                              isLate ? "border-destructive/40" : "border-border/60",
+                            )}
+                          >
+                            <Timer
+                              className={cn(
+                                "h-5 w-5 shrink-0",
+                                isLate ? "text-destructive" : "text-coop-orange-700",
+                              )}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold text-coop-gray-900 truncate">
+                                {task.title}
+                              </p>
+                            </div>
+                            <span
+                              className={cn(
+                                "text-sm font-mono font-bold shrink-0",
+                                isLate ? "text-destructive" : "text-coop-orange-800",
+                              )}
+                            >
+                              {dueTime}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           )}
 

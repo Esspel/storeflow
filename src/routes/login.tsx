@@ -1,13 +1,11 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Eye, EyeOff, KeyRound, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound, Sparkles } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Progress } from "@/components/ui/progress";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -118,98 +116,101 @@ function LoginPage() {
 
   if (forcePwChange) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <div className="w-full max-w-sm">
-          <div className="mb-8 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-coop-gradient text-primary-foreground shadow-[var(--shadow-md)]">
-              <KeyRound className="h-7 w-7" />
+      <div className="min-h-screen bg-coop-gray-100 flex flex-col items-center justify-center px-6 py-12">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-8 md:p-10 border border-coop-gray-200">
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-coop-gron-100 text-coop-gron-700 mb-4">
+              <KeyRound size={32} />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">Byt lösenord</h1>
-            <p className="mt-1 text-sm text-coop-gray-900">
+            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-coop-gray-900">
+              Byt lösenord
+            </h1>
+            <p className="text-coop-gray-600 text-sm mt-2">
               Välj ett nytt lösenord för att fortsätta.
             </p>
           </div>
 
-          <form
-            onSubmit={handleForceChangePw}
-            className="rounded-2xl border border-border/60 bg-coop-gray-100 p-8 shadow-[var(--shadow-md)]"
-          >
-            <div className="space-y-5">
-              <div className="rounded-lg bg-warning/15 px-4 py-3 text-sm text-warning-foreground">
-                Ditt konto kräver att du skapar ett nytt lösenord på minst {MIN_PW_LENGTH} tecken.
-              </div>
+          <form onSubmit={handleForceChangePw} className="space-y-6">
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+              Ditt konto kräver att du skapar ett nytt lösenord på minst {MIN_PW_LENGTH} tecken.
+            </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="new-pw">Nytt lösenord</Label>
-                <div className="relative">
-                  <Input
-                    id="new-pw"
-                    type={showNewPw ? "text" : "password"}
-                    placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
-                    value={newPw}
-                    onChange={(e) => setNewPw(e.target.value)}
-                    required
-                    autoComplete="new-password"
-                    className="pr-10"
-                  />
-                  <button
-                    type="button"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-coop-gray-900 hover:text-coop-gray-900"
-                    onClick={() => setShowNewPw((v) => !v)}
-                    aria-label={showNewPw ? "Dölj lösenord" : "Visa lösenord"}
-                    aria-pressed={showNewPw}
-                  >
-                    {showNewPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                {newPw.length > 0 && newPw.length < MIN_PW_LENGTH && (
-                  <p className="text-xs tabular-nums text-destructive" aria-live="polite">
-                    {newPw.length}/{MIN_PW_LENGTH} tecken
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="confirm-pw">Bekräfta lösenord</Label>
-                <Input
-                  id="confirm-pw"
-                  type="password"
-                  placeholder="Upprepa lösenordet"
-                  value={newPwConfirm}
-                  onChange={(e) => setNewPwConfirm(e.target.value)}
+            <div>
+              <Label htmlFor="new-pw" className="text-base text-coop-gray-900">
+                Nytt lösenord
+              </Label>
+              <div className="relative mt-2">
+                <input
+                  id="new-pw"
+                  type={showNewPw ? "text" : "password"}
+                  placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
                   required
                   autoComplete="new-password"
+                  className="w-full rounded-xl border border-coop-gray-300 bg-white px-4 py-3 pr-11 text-base text-coop-gray-900 focus:outline-none focus:ring-2 focus:ring-coop-gron-500 focus:ring-offset-1"
                 />
-                {newPwConfirm.length > 0 && newPw !== newPwConfirm && (
-                  <p className="text-xs text-destructive" aria-live="polite">
-                    Lösenorden stämmer inte överens.
-                  </p>
-                )}
-              </div>
-
-              {error && (
-                <p
-                  role="alert"
-                  aria-live="polite"
-                  className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                <button
+                  type="button"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-coop-gray-600 hover:text-coop-gray-900"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  aria-label={showNewPw ? "Dölj lösenord" : "Visa lösenord"}
+                  aria-pressed={showNewPw}
                 >
-                  {error}
+                  {showNewPw ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
+              </div>
+              {newPw.length > 0 && newPw.length < MIN_PW_LENGTH && (
+                <p className="mt-1.5 text-xs tabular-nums text-red-700" aria-live="polite">
+                  {newPw.length}/{MIN_PW_LENGTH} tecken
                 </p>
               )}
-
-              <Button
-                type="submit"
-                className="w-full rounded-full"
-                disabled={pwSaving || newPw.length < MIN_PW_LENGTH || newPw !== newPwConfirm}
-              >
-                {pwSaving ? "Sparar…" : "Sätt nytt lösenord"}
-                {pwSaving && (
-                  <span className="sr-only" aria-busy="true">
-                    Laddar…
-                  </span>
-                )}
-              </Button>
             </div>
+
+            <div>
+              <Label htmlFor="confirm-pw" className="text-base text-coop-gray-900">
+                Bekräfta lösenord
+              </Label>
+              <input
+                id="confirm-pw"
+                type="password"
+                placeholder="Upprepa lösenordet"
+                value={newPwConfirm}
+                onChange={(e) => setNewPwConfirm(e.target.value)}
+                required
+                autoComplete="new-password"
+                className="mt-2 w-full rounded-xl border border-coop-gray-300 bg-white px-4 py-3 text-base text-coop-gray-900 focus:outline-none focus:ring-2 focus:ring-coop-gron-500 focus:ring-offset-1"
+              />
+              {newPwConfirm.length > 0 && newPw !== newPwConfirm && (
+                <p className="mt-1.5 text-xs text-red-700" aria-live="polite">
+                  Lösenorden stämmer inte överens.
+                </p>
+              )}
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                aria-live="polite"
+                className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 border border-red-200"
+              >
+                {error}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              className="w-full h-16 rounded-2xl text-xl font-bold shadow-lg bg-coop-gron-600 hover:bg-coop-gron-700 text-white transition-all duration-200 active:scale-[0.98]"
+              disabled={pwSaving || newPw.length < MIN_PW_LENGTH || newPw !== newPwConfirm}
+            >
+              {pwSaving ? (
+                <span className="animate-pulse">Sparar...</span>
+              ) : (
+                <>
+                  Sätt nytt lösenord <ArrowRight size={24} />
+                </>
+              )}
+            </Button>
           </form>
         </div>
       </div>
@@ -217,82 +218,99 @@ function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-coop-gradient text-primary-foreground shadow-[var(--shadow-md)]">
-            <Sparkles className="h-7 w-7" />
+    <div className="min-h-screen bg-coop-gray-100 flex flex-col items-center justify-center px-6 py-12">
+      <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-8 md:p-10 border border-coop-gray-200">
+        <div className="text-center mb-8">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-coop-gron-100 text-coop-gron-700 mb-4">
+            <Sparkles size={32} />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">StoreFlow</h1>
-          <p className="mt-1 text-sm text-coop-gray-900">Logga in för att fortsätta</p>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-coop-gray-900">
+            StoreFlow
+          </h1>
+          <p className="text-coop-gray-600 text-sm mt-2">Logga in för att fortsätta</p>
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-2xl border border-border/60 bg-coop-gray-100 p-8 shadow-[var(--shadow-md)]"
-        >
-          <div className="space-y-5">
-            <div className="space-y-2">
-              <Label htmlFor="username">Användarnamn</Label>
-              <Input
-                id="username"
-                type="text"
-                autoComplete="username"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="Ange ditt användarnamn"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div>
+            <Label htmlFor="username" className="text-base text-coop-gray-900">
+              Användarnamn
+            </Label>
+            <input
+              id="username"
+              type="text"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="Ange ditt användarnamn"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className="mt-2 w-full rounded-xl border border-coop-gray-300 bg-white px-4 py-3 text-base text-coop-gray-900 focus:outline-none focus:ring-2 focus:ring-coop-gron-500 focus:ring-offset-1"
+              required
+            />
+          </div>
+
+          <div>
+            <Label htmlFor="password" className="text-base text-coop-gray-900">
+              Lösenord
+            </Label>
+            <div className="relative mt-2">
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-coop-gray-300 bg-white px-4 py-3 pr-11 text-base text-coop-gray-900 focus:outline-none focus:ring-2 focus:ring-coop-gron-500 focus:ring-offset-1"
                 required
               />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="password">Lösenord</Label>
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="pr-10"
-                />
-                <button
-                  type="button"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-coop-gray-900 hover:text-coop-gray-900"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Dölj lösenord" : "Visa lösenord"}
-                  aria-pressed={showPassword}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            {error && (
-              <p
-                role="alert"
-                aria-live="polite"
-                className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              <button
+                type="button"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-coop-gray-600 hover:text-coop-gray-900"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Dölj lösenord" : "Visa lösenord"}
+                aria-pressed={showPassword}
               >
-                {error}
-              </p>
-            )}
-
-            <Button type="submit" className="w-full rounded-full" disabled={loading}>
-              {loading ? "Loggar in…" : "Logga in"}
-              {loading && (
-                <span className="sr-only" aria-busy="true">
-                  Laddar…
-                </span>
-              )}
-            </Button>
+                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+              </button>
+            </div>
           </div>
+
+          {error && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 border border-red-200"
+            >
+              {error}
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            disabled={loading}
+            className="w-full h-16 rounded-2xl text-xl font-bold shadow-lg bg-coop-gron-600 hover:bg-coop-gron-700 text-white transition-all duration-200 active:scale-[0.98]"
+          >
+            {loading ? (
+              <span className="animate-pulse">Loggar in...</span>
+            ) : (
+              <>
+                Logga in <ArrowRight size={24} />
+              </>
+            )}
+          </Button>
         </form>
+
+        <div className="mt-6 pt-6 border-t border-coop-gray-200 text-center text-sm text-coop-gray-600">
+          <p>Snabbinloggning på butiksdator?</p>
+          <Link
+            to="/quick-login"
+            className="text-coop-gron-700 hover:text-coop-gron-800 font-medium underline underline-offset-2"
+          >
+            Gå till snabbval med PIN
+          </Link>
+        </div>
       </div>
     </div>
   );

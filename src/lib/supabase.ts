@@ -41,7 +41,24 @@ export type AppUser = {
   hierarchy_level?: "admin" | "hk" | "forening" | "distrikt" | "chef" | "anvandare";
   forening_id?: string | null;
   distrikt_id?: string | null;
+  hidden_pages?: string[];
 };
+
+export const HIDEABLE_PAGES: { path: string; label: string }[] = [
+  { path: "/uppgifter", label: "Uppgifter" },
+  { path: "/mallar", label: "Mallar" },
+  { path: "/schema", label: "Schema" },
+  { path: "/kundrunda", label: "Kundrunda" },
+  { path: "/kundonskemal", label: "Kundönskemål" },
+  { path: "/ersattningcheck", label: "Ersättningskontroll" },
+  { path: "/butiksregister", label: "Butiksregister" },
+  { path: "/installningar", label: "Inställningar" },
+];
+
+export function isPageHidden(user: AppUser | null | undefined, path: string): boolean {
+  if (!user || !Array.isArray(user.hidden_pages)) return false;
+  return user.hidden_pages.includes(path);
+}
 
 export const ROLE_LABELS: Record<string, string> = {
   admin: "Admin",

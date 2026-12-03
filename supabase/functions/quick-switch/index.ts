@@ -111,7 +111,7 @@ Deno.serve(async (req: Request) => {
       const { data: user } = await supabase
         .from("app_users")
         .select(
-          "id, username, display_name, role, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at",
+          "id, username, display_name, role, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at, hidden_pages",
         )
         .eq("id", user_id)
         .eq("is_active", true)
@@ -147,6 +147,17 @@ Deno.serve(async (req: Request) => {
       .update({ last_login: new Date().toISOString(), active_store_id: store_id })
       .eq("id", userId);
 
+    // Ensure hidden_pages is available even if lookup_user_by_barcode didn't include it
+    let hiddenPages = Array.isArray(userData.hidden_pages) ? userData.hidden_pages : null;
+    if (hiddenPages === null) {
+      const { data: hpRow } = await supabase
+        .from("app_users")
+        .select("hidden_pages")
+        .eq("id", userId)
+        .maybeSingle();
+      hiddenPages = Array.isArray(hpRow?.hidden_pages) ? hpRow.hidden_pages : [];
+    }
+
     const appUser = {
       id: userData.id,
       username: userData.username,
@@ -160,6 +171,7 @@ Deno.serve(async (req: Request) => {
       must_change_password: userData.must_change_password ?? false,
       last_login: userData.last_login,
       created_at: userData.created_at,
+      hidden_pages: hiddenPages,
     };
 
     return json({ user: appUser, token }, 200);

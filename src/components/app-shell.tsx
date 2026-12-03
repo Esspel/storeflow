@@ -25,7 +25,7 @@ import {
   Navigation,
   TriangleAlert as AlertTriangle,
 } from "lucide-react";
-import { ROLE_LABELS, HIERARCHY_LABELS, supabase } from "@/lib/supabase";
+import { ROLE_LABELS, HIERARCHY_LABELS, isPageHidden, supabase } from "@/lib/supabase";
 import { LockScreen } from "@/components/lock-screen";
 import { GlobalStoreSelector } from "@/components/global-store-selector";
 import { useEffect, useRef, useState } from "react";
@@ -287,7 +287,7 @@ export function AppShell() {
 
   const moreRoutes = [
     { to: "/kundrunda", label: "Kundrunda", Icon: UserRound },
-  ];
+  ].filter((r) => !isPageHidden(user, r.to));
   const isMoreActive = moreRoutes.some((r) => isActive(r.to));
 
   const nav = [
@@ -303,6 +303,12 @@ export function AppShell() {
       Icon: AlertTriangle,
     },
   ];
+
+  const visibleNav = nav.filter((item) => item.to === "/" || !isPageHidden(user, item.to));
+
+  const showUppgifterItem = !isPageHidden(user, "/uppgifter");
+  const showMallarItem = !isPageHidden(user, "/mallar");
+  const showUppgifterDropdown = showUppgifterItem || showMallarItem;
 
   const handleLogout = async () => {
     await logout();
@@ -333,7 +339,7 @@ export function AppShell() {
         className="fixed bottom-0 left-0 right-0 z-50 flex border-t border-border/60 bg-coop-gray-100/85 backdrop-blur-sm pb-safe md:hidden"
         data-safe-bottom
       >
-        {nav.filter((item) => !item.mobileHidden).map(({ to, label, Icon }) => (
+        {visibleNav.filter((item) => !item.mobileHidden).map(({ to, label, Icon }) => (
           <Link
             key={to}
             to={to}
@@ -353,23 +359,25 @@ export function AppShell() {
             <span className="leading-none">{label}</span>
           </Link>
         ))}
-        <button
-          onClick={() => setMoreOpen(true)}
-          className={cn(
-            "flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors touch-target",
-            isMoreActive ? "text-primary" : "text-coop-gray-900",
-          )}
-        >
-          <div
+        {moreRoutes.length > 0 && (
+          <button
+            onClick={() => setMoreOpen(true)}
             className={cn(
-              "flex h-5 w-12 items-center justify-center rounded-full transition-all",
-              isMoreActive ? "bg-primary/10" : "bg-transparent",
+              "flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors touch-target",
+              isMoreActive ? "text-primary" : "text-coop-gray-900",
             )}
           >
-            <MoreHorizontal className="h-4 w-4" />
-          </div>
-          <span className="leading-none">Övrigt</span>
-        </button>
+            <div
+              className={cn(
+                "flex h-5 w-12 items-center justify-center rounded-full transition-all",
+                isMoreActive ? "bg-primary/10" : "bg-transparent",
+              )}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </div>
+            <span className="leading-none">Övrigt</span>
+          </button>
+        )}
       </nav>
       <header className="sticky top-0 z-40 border-b border-border/60 bg-coop-gray-100/85 backdrop-blur-sm">
         <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-3 px-4 md:h-16 md:gap-4 md:px-8">
@@ -383,65 +391,73 @@ export function AppShell() {
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap md:flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <nav className="hidden h-full min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap md:flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <Link
               to="/"
               className={cn(
-                "relative shrink-0 rounded-full px-2.5 py-1.5 text-sm font-medium text-coop-gray-900/70 transition-colors hover:text-primary",
+                "relative flex h-full shrink-0 items-center px-2.5 text-sm font-medium text-coop-gray-900/70 transition-colors hover:text-primary",
                 isActive("/") && "text-primary",
               )}
             >
               Översikt
               {isActive("/") && (
-                <span className="absolute inset-x-3.5 -bottom-[14px] h-[3px] rounded-t-full bg-primary" />
+                <span className="absolute inset-x-3.5 bottom-0 h-[3px] rounded-t-full bg-primary" />
               )}
             </Link>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  className={cn(
-                    "relative shrink-0 rounded-full px-3 py-1.5 text-sm font-medium text-coop-gray-900/70 hover:text-primary",
-                    (isActive("/uppgifter") || isActive("/mallar")) && "text-primary",
-                  )}
-                >
-                  Uppgifter
-                  {(isActive("/uppgifter") || isActive("/mallar")) && (
-                    <span className="absolute inset-x-3.5 -bottom-[14px] h-[3px] rounded-t-full bg-primary" />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem asChild>
-                  <Link to="/uppgifter" className="cursor-pointer">
-                    <ClipboardList className="mr-2 h-4 w-4" />
-                    Uppgifter
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link to="/mallar" className="cursor-pointer">
-                    <FileText className="mr-2 h-4 w-4" />
-                    Mallar
-                  </Link>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {showUppgifterDropdown && (
+              <div className="relative flex h-full shrink-0 items-center">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className={cn(
+                        "shrink-0 rounded-full px-3 py-1.5 text-sm font-medium text-coop-gray-900/70 hover:text-primary",
+                        (isActive("/uppgifter") || isActive("/mallar")) && "text-primary",
+                      )}
+                    >
+                      Uppgifter
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    {showUppgifterItem && (
+                      <DropdownMenuItem asChild>
+                        <Link to="/uppgifter" className="cursor-pointer">
+                          <ClipboardList className="mr-2 h-4 w-4" />
+                          Uppgifter
+                        </Link>
+                      </DropdownMenuItem>
+                    )}
+                    {showMallarItem && (
+                      <DropdownMenuItem asChild>
+                        <Link to="/mallar" className="cursor-pointer">
+                          <FileText className="mr-2 h-4 w-4" />
+                          Mallar
+                        </Link>
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {(isActive("/uppgifter") || isActive("/mallar")) && (
+                  <span className="pointer-events-none absolute inset-x-3.5 bottom-0 h-[3px] rounded-t-full bg-primary" />
+                )}
+              </div>
+            )}
 
-            {nav
+            {visibleNav
               .filter((item) => item.to !== "/" && item.to !== "/uppgifter")
               .map((item) => (
                 <Link
                   key={item.to}
                   to={item.to}
                   className={cn(
-                    "relative shrink-0 rounded-full px-2.5 py-1.5 text-sm font-medium text-coop-gray-900/70 transition-colors hover:text-primary",
+                    "relative flex h-full shrink-0 items-center px-2.5 text-sm font-medium text-coop-gray-900/70 transition-colors hover:text-primary",
                     isActive(item.to) && "text-primary",
                   )}
                 >
                   {item.label}
                   {isActive(item.to) && (
-                    <span className="absolute inset-x-3.5 -bottom-[14px] h-[3px] rounded-t-full bg-primary" />
+                    <span className="absolute inset-x-3.5 bottom-0 h-[3px] rounded-t-full bg-primary" />
                   )}
                 </Link>
               ))}
@@ -483,18 +499,22 @@ export function AppShell() {
                   <GlobalStoreSelector inline />
                 </div>
                 <DropdownMenuSeparator className="md:hidden" />
-                <DropdownMenuItem asChild>
-                  <Link to="/butiksregister" className="cursor-pointer">
-                    <Store className="mr-2 h-4 w-4" />
-                    Butiksregister
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link to="/installningar" className="cursor-pointer">
-                    <Settings className="mr-2 h-4 w-4" />
-                    Inställningar
-                  </Link>
-                </DropdownMenuItem>
+                {!isPageHidden(user, "/butiksregister") && (
+                  <DropdownMenuItem asChild>
+                    <Link to="/butiksregister" className="cursor-pointer">
+                      <Store className="mr-2 h-4 w-4" />
+                      Butiksregister
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {!isPageHidden(user, "/installningar") && (
+                  <DropdownMenuItem asChild>
+                    <Link to="/installningar" className="cursor-pointer">
+                      <Settings className="mr-2 h-4 w-4" />
+                      Inställningar
+                    </Link>
+                  </DropdownMenuItem>
+                )}
                 {isManager && (
                   <DropdownMenuItem asChild>
                     <Link to="/personal" className="cursor-pointer">

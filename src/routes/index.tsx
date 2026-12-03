@@ -3,22 +3,19 @@ import { useState, useEffect } from "react";
 import {
   TriangleAlert as AlertTriangle,
   ArrowRight,
-  ChartBar as BarChart3,
   CalendarDays,
   ListChecks,
   UserRound,
   ShoppingCart,
   RefreshCw,
-  Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { getKundrundaAssignmentsThisWeek, supabase } from "@/lib/supabase";
+import { getKundrundaAssignmentsThisWeek, isPageHidden, supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 
 export const Route = createFileRoute("/")({
   component: HubPage,
@@ -80,8 +77,32 @@ function HubPage() {
           )}
         </div>
 
-        {/* Min kundrunda-snabblänk (endast om tilldelad) */}
-        {myKundrunda && (
+        {/* Varningar — visas över alla knappar, men under rubriken "Vad ska du göra idag?" */}
+        {isManager && missingPinUsers.length > 0 && (
+          <div className="mb-4 rounded-2xl border-2 border-amber-400 bg-amber-50/70 p-4 shadow-md">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-6 w-6 shrink-0 text-amber-600 mt-0.5" />
+              <div>
+                <h3 className="font-bold text-amber-800">Varning: Saknade PIN-koder</h3>
+                <p className="text-sm text-amber-700 mt-1">
+                  Följande användare i <strong>{activeStore?.name ?? "butiken"}</strong> saknar
+                  PIN-kod och kan inte logga in med snabbbytesmetoden:
+                </p>
+                <ul className="mt-2 space-y-1 text-sm text-amber-800">
+                  {missingPinUsers.map((u) => (
+                    <li key={u.id} className="flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
+                      <span className="font-medium">{u.display_name || u.username}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Min kundrunda-snabblänk (endast om tilldelad och ej dold) */}
+        {myKundrunda && !isPageHidden(user, "/kundrunda") && (
           <a
             href="/kundrunda"
             className="mb-4 flex items-center gap-2 rounded-2xl border border-primary/30 bg-primary-soft p-4 sm:col-span-3"
@@ -94,91 +115,50 @@ function HubPage() {
         )}
 
         {/* Quick nav cards */}
-        <div
-          className={cn(
-            "grid grid-cols-2 gap-3 sm:grid-cols-3",
-            isManager ? "lg:grid-cols-6" : "lg:grid-cols-5",
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {!isPageHidden(user, "/uppgifter") && (
+            <ErrorBoundary section="Uppgifter" fallback={<WidgetFallback name="Uppgifter" />}>
+              <QuickCard
+                to="/uppgifter"
+                icon={ListChecks}
+                title="Uppgifter"
+                desc="Rutiner och checklistor"
+                tone="info"
+              />
+            </ErrorBoundary>
           )}
-        >
-          <ErrorBoundary section="Uppgifter" fallback={<WidgetFallback name="Uppgifter" />}>
-            <QuickCard
-              to="/uppgifter"
-              icon={ListChecks}
-              title="Uppgifter"
-              desc="Rutiner och checklistor"
-              tone="info"
-            />
-          </ErrorBoundary>
-          <ErrorBoundary section="Avvikelser" fallback={<WidgetFallback name="Avvikelser" />}>
-            <QuickCard
-              to="/avvikelser"
-              icon={AlertTriangle}
-              title="Avvikelser"
-              desc="Rapportera ärenden"
-              tone="warning"
-            />
-          </ErrorBoundary>
-          <ErrorBoundary section="Schema" fallback={<WidgetFallback name="Schema" />}>
-            <QuickCard
-              to="/schema"
-              icon={CalendarDays}
-              title="Schema"
-              desc="Skiftöversikt"
-              tone="primary"
-            />
-          </ErrorBoundary>
-          <ErrorBoundary section="Kundrunda" fallback={<WidgetFallback name="Kundrunda" />}>
-            <QuickCard
-              to="/kundrunda"
-              icon={UserRound}
-              title="Kundrunda"
-              desc="Butikskontroll"
-              tone="primary"
-            />
-          </ErrorBoundary>
-          <ErrorBoundary section="Kundönskemål" fallback={<WidgetFallback name="Kundönskemål" />}>
-            <QuickCard
-              to="/kundonskemal"
-              icon={ShoppingCart}
-              title="Kundönskemål"
-              desc="Produktförfrågningar"
-              tone="destructive"
-            />
-          </ErrorBoundary>
-          {isManager && missingPinUsers.length > 0 && (
-            <div className="col-span-full mb-4 rounded-2xl border-2 border-amber-400 bg-amber-50/70 p-4 shadow-md">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="h-6 w-6 shrink-0 text-amber-600 mt-0.5" />
-                <div>
-                  <h3 className="font-bold text-amber-800">Varning: Saknade PIN-koder</h3>
-                  <p className="text-sm text-amber-700 mt-1">
-                    Följande användare i <strong>{activeStore?.name ?? "butiken"}</strong> saknar
-                    PIN-kod och kan inte logga in med snabbbytesmetoden:
-                  </p>
-                  <ul className="mt-2 space-y-1 text-sm text-amber-800">
-                    {missingPinUsers.map((u) => (
-                      <li key={u.id} className="flex items-center gap-2">
-                        <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-                        <span className="font-medium">{u.display_name || u.username}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
+          {!isPageHidden(user, "/schema") && (
+            <ErrorBoundary section="Schema" fallback={<WidgetFallback name="Schema" />}>
+              <QuickCard
+                to="/schema"
+                icon={CalendarDays}
+                title="Schema"
+                desc="Skiftöversikt"
+                tone="primary"
+              />
+            </ErrorBoundary>
           )}
-          {isManager && (
-            <>
-              <ErrorBoundary section="Rapporter" fallback={<WidgetFallback name="Rapporter" />}>
-                <QuickCard
-                  to="/rapporter"
-                  icon={BarChart3}
-                  title="Rapporter"
-                  desc="KPI:er och insikter"
-                  tone="accent"
-                />
-              </ErrorBoundary>
-            </>
+          {!isPageHidden(user, "/kundrunda") && (
+            <ErrorBoundary section="Kundrunda" fallback={<WidgetFallback name="Kundrunda" />}>
+              <QuickCard
+                to="/kundrunda"
+                icon={UserRound}
+                title="Kundrunda"
+                desc="Butikskontroll"
+                tone="primary"
+              />
+            </ErrorBoundary>
+          )}
+          {!isPageHidden(user, "/kundonskemal") && (
+            <ErrorBoundary section="Kundönskemål" fallback={<WidgetFallback name="Kundönskemål" />}>
+              <QuickCard
+                to="/kundonskemal"
+                icon={ShoppingCart}
+                title="Kundönskemål"
+                desc="Produktförfrågningar"
+                tone="destructive"
+              />
+            </ErrorBoundary>
           )}
         </div>
       </div>
