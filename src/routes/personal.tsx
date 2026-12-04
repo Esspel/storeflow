@@ -1465,7 +1465,16 @@ function AccountsPage() {
                   e.target.value = "";
                 }}
               />
-              {/* Create account button removed - use CSV import instead */}
+              {isManager && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full hidden sm:flex"
+                  onClick={() => setShowCreateUser(true)}
+                >
+                  <Plus className="mr-1.5 h-3.5 w-3.5" /> Nytt konto
+                </Button>
+              )}
             </div>
             {/* User CSV import result */}
             {userCsvResult && (
@@ -3102,7 +3111,9 @@ function AccountsPage() {
                 <Input
                   placeholder="Namn på direktör"
                   value={newStore.direktor_forsaljning}
-                  onChange={(e) => setNewStore((p) => ({ ...p, direktor_forsaljning: e.target.value }))}
+                  onChange={(e) =>
+                    setNewStore((p) => ({ ...p, direktor_forsaljning: e.target.value }))
+                  }
                 />
               </div>
               <div className="space-y-1.5">
@@ -3138,7 +3149,9 @@ function AccountsPage() {
                 <Input
                   placeholder="123, 456"
                   value={newStore.gamla_butiksnummer}
-                  onChange={(e) => setNewStore((p) => ({ ...p, gamla_butiksnummer: e.target.value }))}
+                  onChange={(e) =>
+                    setNewStore((p) => ({ ...p, gamla_butiksnummer: e.target.value }))
+                  }
                 />
               </div>
               <div className="space-y-1.5">
