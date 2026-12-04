@@ -1,4 +1,4 @@
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { SkipLink } from "@/components/ui/skip-link";
@@ -256,6 +256,7 @@ function OfflineSnackbar() {
 
 export function AppShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
   const {
     user,
     logout,
@@ -268,6 +269,13 @@ export function AppShell() {
 
   const [simActive, setSimActive] = useState(() => isSimulationActive());
   const [moreOpen, setMoreOpen] = useState(false);
+
+  // Redirect to home if the user is navigating to a page they're not allowed to see
+  useEffect(() => {
+    if (user && pathname && pathname !== "/" && isPageHidden(user, pathname)) {
+      navigate({ to: "/" });
+    }
+  }, [user, pathname, navigate]);
 
   // Sync simulation time updates
   useEffect(() => {

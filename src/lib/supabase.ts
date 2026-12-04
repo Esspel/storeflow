@@ -57,7 +57,7 @@ export const HIDEABLE_PAGES: { path: string; label: string }[] = [
 
 export function isPageHidden(user: AppUser | null | undefined, path: string): boolean {
   if (!user || !Array.isArray(user.hidden_pages)) return false;
-  return user.hidden_pages.includes(path);
+  return user.hidden_pages.some((hidden) => path === hidden || path.startsWith(`${hidden}/`));
 }
 
 export const ROLE_LABELS: Record<string, string> = {
