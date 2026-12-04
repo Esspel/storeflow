@@ -296,6 +296,26 @@ function AccountsPage() {
     sap_site_id: "",
     butiks_nr: "",
     bolag: "",
+    koncept: "",
+    gatuadress: "",
+    postnr: "",
+    postadress: "",
+    email_sm_chef: "",
+    butikschef: "",
+    telefon_butik: "",
+    bc_telefon: "",
+    mobil: "",
+    kommun: "",
+    direktor_forsaljning: "",
+    forsaljningschef: "",
+    marknadsomrade: "",
+    distriktschef: "",
+    distrikt_namn: "",
+    k_stalle: "",
+    namn2: "",
+    gamla_butiksnummer: "",
+    saljplan: "",
+    franchise: false,
   });
 
   // CSV import (stores)
@@ -882,6 +902,26 @@ function AccountsPage() {
         sap_site_id: newStore.sap_site_id.trim() || null,
         butiks_nr: newStore.butiks_nr.trim() || null,
         bolag: newStore.bolag.trim() || null,
+        koncept: newStore.koncept?.trim() || null,
+        gatuadress: newStore.gatuadress?.trim() || null,
+        postnr: newStore.postnr?.trim() || null,
+        postadress: newStore.postadress?.trim() || null,
+        email_sm_chef: newStore.email_sm_chef?.trim() || null,
+        butikschef: newStore.butikschef?.trim() || null,
+        telefon_butik: newStore.telefon_butik?.trim() || null,
+        bc_telefon: newStore.bc_telefon?.trim() || null,
+        mobil: newStore.mobil?.trim() || null,
+        kommun: newStore.kommun?.trim() || null,
+        direktor_forsaljning: newStore.direktor_forsaljning?.trim() || null,
+        forsaljningschef: newStore.forsaljningschef?.trim() || null,
+        marknadsomrade: newStore.marknadsomrade?.trim() || null,
+        distriktschef: newStore.distriktschef?.trim() || null,
+        distrikt_namn: newStore.distrikt_namn?.trim() || null,
+        k_stalle: newStore.k_stalle?.trim() || null,
+        namn2: newStore.namn2?.trim() || null,
+        gamla_butiksnummer: newStore.gamla_butiksnummer?.trim() || null,
+        saljplan: newStore.saljplan?.trim() || null,
+        franchise: newStore.franchise ?? false,
       })
       .select("id")
       .maybeSingle();
@@ -900,6 +940,26 @@ function AccountsPage() {
       sap_site_id: "",
       butiks_nr: "",
       bolag: "",
+      koncept: "",
+      gatuadress: "",
+      postnr: "",
+      postadress: "",
+      email_sm_chef: "",
+      butikschef: "",
+      telefon_butik: "",
+      bc_telefon: "",
+      mobil: "",
+      kommun: "",
+      direktor_forsaljning: "",
+      forsaljningschef: "",
+      marknadsomrade: "",
+      distriktschef: "",
+      distrikt_namn: "",
+      k_stalle: "",
+      namn2: "",
+      gamla_butiksnummer: "",
+      saljplan: "",
+      franchise: false,
     });
   };
 
@@ -928,9 +988,20 @@ function AccountsPage() {
         email_sm_chef: editStore.email_sm_chef?.trim() || null,
         butikschef: editStore.butikschef?.trim() || null,
         telefon_butik: editStore.telefon_butik?.trim() || null,
-        distrikt_namn: editStore.distrikt_namn?.trim() || null,
+        bc_telefon: editStore.bc_telefon?.trim() || null,
+        mobil: editStore.mobil?.trim() || null,
         kommun: editStore.kommun?.trim() || null,
+        direktor_forsaljning: editStore.direktor_forsaljning?.trim() || null,
+        forsaljningschef: editStore.forsaljningschef?.trim() || null,
+        marknadsomrade: editStore.marknadsomrade?.trim() || null,
+        distriktschef: editStore.distriktschef?.trim() || null,
+        distrikt_namn: editStore.distrikt_namn?.trim() || null,
+        k_stalle: editStore.k_stalle?.trim() || null,
+        namn2: editStore.namn2?.trim() || null,
+        gamla_butiksnummer: editStore.gamla_butiksnummer?.trim() || null,
+        saljplan: editStore.saljplan?.trim() || null,
         site_id: editStore.site_id?.trim() || null,
+        franchise: editStore.franchise ?? false,
       })
       .eq("id", editStore.id);
     logAudit(currentUser?.id ?? null, "store.edit", "stores", editStore.id, {
@@ -1932,10 +2003,7 @@ function AccountsPage() {
         )}
 
         {/* Bulk Edit Hidden Pages Dialog */}
-        <Dialog
-          open={showBulkEditHiddenPages}
-          onOpenChange={setShowBulkEditHiddenPages}
-        >
+        <Dialog open={showBulkEditHiddenPages} onOpenChange={setShowBulkEditHiddenPages}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle>Massredigera dolda sidor</DialogTitle>
@@ -1968,12 +2036,8 @@ function AccountsPage() {
                     .filter((u) => {
                       if (!bulkEditSearch) return true;
                       return (
-                        u.display_name
-                          ?.toLowerCase()
-                          .includes(bulkEditSearch.toLowerCase()) ||
-                        u.username
-                          ?.toLowerCase()
-                          .includes(bulkEditSearch.toLowerCase())
+                        u.display_name?.toLowerCase().includes(bulkEditSearch.toLowerCase()) ||
+                        u.username?.toLowerCase().includes(bulkEditSearch.toLowerCase())
                       );
                     })
                     .map((user) => (
@@ -1993,12 +2057,8 @@ function AccountsPage() {
                           }}
                         />
                         <div className="flex-1">
-                          <div className="font-medium">
-                            {user.display_name}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            @{user.username}
-                          </div>
+                          <div className="font-medium">{user.display_name}</div>
+                          <div className="text-xs text-muted-foreground">@{user.username}</div>
                         </div>
                       </label>
                     ))}
@@ -2010,21 +2070,13 @@ function AccountsPage() {
                 <div className="flex items-center justify-between">
                   <Label>Dolda sidor</Label>
                   <div className="flex gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setBulkEditHiddenPages([])}
-                    >
+                    <Button variant="ghost" size="sm" onClick={() => setBulkEditHiddenPages([])}>
                       Visa alla
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() =>
-                        setBulkEditHiddenPages(
-                          HIDEABLE_PAGES.map((p) => p.path)
-                        )
-                      }
+                      onClick={() => setBulkEditHiddenPages(HIDEABLE_PAGES.map((p) => p.path))}
                     >
                       Dölj alla
                     </Button>
@@ -2042,13 +2094,9 @@ function AccountsPage() {
                           checked={isHidden}
                           onCheckedChange={(checked) => {
                             if (checked) {
-                              setBulkEditHiddenPages((prev) =>
-                                [...prev, page.path]
-                              );
+                              setBulkEditHiddenPages((prev) => [...prev, page.path]);
                             } else {
-                              setBulkEditHiddenPages((prev) =>
-                                prev.filter((p) => p !== page.path)
-                              );
+                              setBulkEditHiddenPages((prev) => prev.filter((p) => p !== page.path));
                             }
                           }}
                         />
@@ -2066,16 +2114,13 @@ function AccountsPage() {
               <div className="rounded-md bg-yellow-50 p-3 text-sm text-yellow-800">
                 <p className="font-semibold mb-1">Var försiktig!</p>
                 <p>
-                  Den häråtgärden gäller för {bulkEditSelectedUsers.size} valda
-                  användare och kan inte ångras.
+                  Den häråtgärden gäller för {bulkEditSelectedUsers.size} valda användare och kan
+                  inte ångras.
                 </p>
               </div>
             </div>
             <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => setShowBulkEditHiddenPages(false)}
-              >
+              <Button variant="outline" onClick={() => setShowBulkEditHiddenPages(false)}>
                 Avbryt
               </Button>
               <Button
@@ -2099,7 +2144,7 @@ function AccountsPage() {
                       "bulk_hidden_pages_update",
                       "app_users",
                       null,
-                      { count: bulkEditSelectedUsers.size, pages: bulkEditHiddenPages }
+                      { count: bulkEditSelectedUsers.size, pages: bulkEditHiddenPages },
                     );
                     setShowBulkEditHiddenPages(false);
                     setBulkEditSelectedUsers(new Set());
@@ -2887,6 +2932,231 @@ function AccountsPage() {
                 onChange={(e) => setNewStore((p) => ({ ...p, sap_site_id: e.target.value }))}
               />
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Adress</Label>
+                <Input
+                  placeholder="Gatuadress"
+                  value={newStore.address}
+                  onChange={(e) => setNewStore((p) => ({ ...p, address: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Stad</Label>
+                <Input
+                  placeholder="Stockholm"
+                  value={newStore.city}
+                  onChange={(e) => setNewStore((p) => ({ ...p, city: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>E-post</Label>
+                <Input
+                  type="email"
+                  placeholder="butik@example.com"
+                  value={newStore.email}
+                  onChange={(e) => setNewStore((p) => ({ ...p, email: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Butiksnummer</Label>
+                <Input
+                  placeholder="t.ex. 1452"
+                  value={newStore.butiks_nr}
+                  onChange={(e) => setNewStore((p) => ({ ...p, butiks_nr: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Bolag (Förening)</Label>
+                <Input
+                  placeholder="t.ex. Butik 123"
+                  value={newStore.bolag}
+                  onChange={(e) => setNewStore((p) => ({ ...p, bolag: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Koncept</Label>
+                <Input
+                  placeholder="t.ex. Kök"
+                  value={newStore.koncept}
+                  onChange={(e) => setNewStore((p) => ({ ...p, koncept: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Gatuadress</Label>
+                <Input
+                  placeholder="Butiksgata 1"
+                  value={newStore.gatuadress}
+                  onChange={(e) => setNewStore((p) => ({ ...p, gatuadress: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Postnummer</Label>
+                <Input
+                  placeholder="123 45"
+                  value={newStore.postnr}
+                  onChange={(e) => setNewStore((p) => ({ ...p, postnr: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Postadress</Label>
+                <Input
+                  placeholder="Stockholm 123"
+                  value={newStore.postadress}
+                  onChange={(e) => setNewStore((p) => ({ ...p, postadress: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Kommun</Label>
+                <Input
+                  placeholder="Stockholm"
+                  value={newStore.kommun}
+                  onChange={(e) => setNewStore((p) => ({ ...p, kommun: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Butikschef</Label>
+                <Input
+                  placeholder="Namn på butikschef"
+                  value={newStore.butikschef}
+                  onChange={(e) => setNewStore((p) => ({ ...p, butikschef: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Telefon butik</Label>
+                <Input
+                  placeholder="08-123 45 67"
+                  value={newStore.telefon_butik}
+                  onChange={(e) => setNewStore((p) => ({ ...p, telefon_butik: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>E-post chef</Label>
+                <Input
+                  type="email"
+                  placeholder="chef@butik.se"
+                  value={newStore.email_sm_chef}
+                  onChange={(e) => setNewStore((p) => ({ ...p, email_sm_chef: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>BC Telefon</Label>
+                <Input
+                  placeholder="070-123 45 67"
+                  value={newStore.bc_telefon}
+                  onChange={(e) => setNewStore((p) => ({ ...p, bc_telefon: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Mobil</Label>
+                <Input
+                  placeholder="070-123 45 67"
+                  value={newStore.mobil}
+                  onChange={(e) => setNewStore((p) => ({ ...p, mobil: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Distrikt</Label>
+                <Input
+                  placeholder="Stockholm 1"
+                  value={newStore.distrikt_namn}
+                  onChange={(e) => setNewStore((p) => ({ ...p, distrikt_namn: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Marknadsområde</Label>
+                <Input
+                  placeholder="Stockholm Öst"
+                  value={newStore.marknadsomrade}
+                  onChange={(e) => setNewStore((p) => ({ ...p, marknadsomrade: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Distriktschef (DC)</Label>
+                <Input
+                  placeholder="Namn på distriktschef"
+                  value={newStore.distriktschef}
+                  onChange={(e) => setNewStore((p) => ({ ...p, distriktschef: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Direktör Försäljning</Label>
+                <Input
+                  placeholder="Namn på direktör"
+                  value={newStore.direktor_forsaljning}
+                  onChange={(e) => setNewStore((p) => ({ ...p, direktor_forsaljning: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Försäljningschef</Label>
+                <Input
+                  placeholder="Namn på försäljningschef"
+                  value={newStore.forsaljningschef}
+                  onChange={(e) => setNewStore((p) => ({ ...p, forsaljningschef: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>K-ställe</Label>
+                <Input
+                  placeholder="K123"
+                  value={newStore.k_stalle}
+                  onChange={(e) => setNewStore((p) => ({ ...p, k_stalle: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Namn 2</Label>
+                <Input
+                  placeholder="Butiksnamn 2"
+                  value={newStore.namn2}
+                  onChange={(e) => setNewStore((p) => ({ ...p, namn2: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Gamla butiksnummer</Label>
+                <Input
+                  placeholder="123, 456"
+                  value={newStore.gamla_butiksnummer}
+                  onChange={(e) => setNewStore((p) => ({ ...p, gamla_butiksnummer: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Säljplan</Label>
+                <Input
+                  placeholder="Säljplan 1"
+                  value={newStore.saljplan}
+                  onChange={(e) => setNewStore((p) => ({ ...p, saljplan: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Franchise</Label>
+              <Switch
+                checked={newStore.franchise ?? false}
+                onCheckedChange={(checked) => setNewStore({ ...newStore, franchise: checked })}
+              />
+            </div>
             {error && (
               <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
@@ -3215,6 +3485,15 @@ function AccountsPage() {
                   value={editStore.kommentar ?? ""}
                   onChange={(e) =>
                     setEditStore((s) => (s ? { ...s, kommentar: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Franchise</Label>
+                <Switch
+                  checked={editStore.franchise ?? false}
+                  onCheckedChange={(checked) =>
+                    setEditStore((s) => (s ? { ...s, franchise: checked } : null))
                   }
                 />
               </div>
