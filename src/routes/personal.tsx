@@ -8,8 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  Eye,
-  EyeOff,
   Hash,
   Mail,
   MapPin,
@@ -24,7 +22,6 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Checkbox } from "@/components/ui/checkbox";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
 
 import { PageHeader } from "@/components/page-header";
@@ -231,7 +228,6 @@ function AccountsPage() {
     loading: authLoading,
     activeStore,
     hasCheckedAuth,
-    refreshUser,
   } = useAuth();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -269,12 +265,6 @@ function AccountsPage() {
     (UserWithStores & { forening_id?: string | null; distrikt_id?: string | null }) | null
   >(null);
   const [deleteUser, setDeleteUser] = useState<AppUser | null>(null);
-  // Bulk hidden pages modal
-  const [showBulkHiddenPages, setShowBulkHiddenPages] = useState(false);
-  const [bulkSelectedUserIds, setBulkSelectedUserIds] = useState<Set<string>>(new Set());
-  const [bulkHiddenPages, setBulkHiddenPages] = useState<string[]>([]);
-  const [bulkHiddenPagesSaving, setBulkHiddenPagesSaving] = useState(false);
-  const [bulkHiddenPagesError, setBulkHiddenPagesError] = useState("");
   const [newUser, setNewUser] = useState({
     username: "",
     password: "",
@@ -335,6 +325,12 @@ function AccountsPage() {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // Bulk edit states for hidden pages
+  const [showBulkEditHiddenPages, setShowBulkEditHiddenPages] = useState(false);
+  const [bulkEditSelectedUsers, setBulkEditSelectedUsers] = useState<Set<string>>(new Set());
+  const [bulkEditHiddenPages, setBulkEditHiddenPages] = useState<string[]>([]);
+  const [bulkEditSearch, setBulkEditSearch] = useState("");
 
   useEffect(() => {
     if (authLoading && !hasCheckedAuth) return;
@@ -817,12 +813,6 @@ function AccountsPage() {
     if (editBarcode.trim()) updates.barcode_id = editBarcode.trim();
     else if (editBarcode === "") updates.barcode_id = null;
     await supabase.from("app_users").update(updates).eq("id", editUser.id);
-    // Refresh the auth context so the admin immediately sees the change
-    // in navbar/dropdowns — the user object used by isPageHidden() everywhere
-    // is now updated to reflect the saved hidden_pages.
-    if (isAdmin && editUser) {
-      await refreshUser({ ...editUser, hidden_pages: editUser.hidden_pages ?? [] } as AppUser);
-    }
     await syncUserStores(editUser.id, editUser.assignedStoreIds);
     await syncUserHierarchyFromStores(editUser.id, editUser.assignedStoreIds);
     if (resetPw.length >= MIN_PW_LENGTH) {
@@ -1712,30 +1702,6 @@ function AccountsPage() {
               </div>
             )}
 
-            {/* Massa-synlighet: dolda sidor för flera användare */}
-            {isAdmin && (
-              <div className="rounded-2xl border border-border/60 bg-muted/30 p-5 shadow-[var(--shadow-sm)]">
-                <div className="mb-4 flex items-center gap-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                    <Eye className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold">Massa-synlighet</h3>
-                    <p className="text-xs text-coop-gray-900">
-                      Dölj eller visa sidor för flera användare samtidigt.
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="outline"
-                  className="rounded-full gap-2"
-                  onClick={() => setShowBulkHiddenPages(true)}
-                >
-                  <EyeOff className="h-4 w-4" /> Dolda sidor för flera användare
-                </Button>
-              </div>
-            )}
-
             {/* GDPR för chefer — exportera butiksdata */}
             <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
               <div className="mb-4 flex items-center gap-3">
@@ -1932,7 +1898,264 @@ function AccountsPage() {
                       setError("");
                     }}
                   >
-                    <Plus className="mr-2 h-4 w-4" /> Ny butik
+                    Skapa butik
+                  </Button>
+                </div>
+              )}
+            </div>
+          </TabsContent>
+        )}
+
+        {/* ──────────────────── BULK EDIT HIDDEN PAGES ──────────────────── */}
+        {isAdmin && (
+          <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                <Users className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="font-semibold">Massredigering av sidor</h3>
+                <p className="text-xs text-coop-gray-900">
+                  Ändra dolda sidor för flera användare samtidigt.
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              className="rounded-full gap-2"
+              onClick={() => setShowBulkEditHiddenPages(true)}
+            >
+              <Pencil className="h-4 w-4" />
+              Massredigera dolda sidor
+            </Button>
+          </div>
+        )}
+
+        {/* Bulk Edit Hidden Pages Dialog */}
+        <Dialog
+          open={showBulkEditHiddenPages}
+          onOpenChange={setShowBulkEditHiddenPages}
+        >
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Massredigera dolda sidor</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              {/* Search for users */}
+              <div>
+                <Label>
+                  Användare att applicera ändringar på
+                  <span className="text-red-500">*</span>
+                </Label>
+                <div className="relative mt-1.5">
+                  <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Sök användare..."
+                    className="pl-10"
+                    value={bulkEditSearch}
+                    onChange={(e) => setBulkEditSearch(e.target.value)}
+                  />
+                </div>
+                <p className="mt-1 text-xs text-coop-gray-900">
+                  Valt: {bulkEditSelectedUsers.size} av {users.length} användare
+                </p>
+              </div>
+
+              {/* User multi-select */}
+              <div className="max-h-60 overflow-y-auto rounded-md border border-border bg-background p-2">
+                <div className="flex flex-col gap-2">
+                  {users
+                    .filter((u) => {
+                      if (!bulkEditSearch) return true;
+                      return (
+                        u.display_name
+                          ?.toLowerCase()
+                          .includes(bulkEditSearch.toLowerCase()) ||
+                        u.username
+                          ?.toLowerCase()
+                          .includes(bulkEditSearch.toLowerCase())
+                      );
+                    })
+                    .map((user) => (
+                      <label
+                        key={user.id}
+                        className="flex items-center gap-3 rounded-md p-2 hover:bg-accent"
+                      >
+                        <Checkbox
+                          checked={bulkEditSelectedUsers.has(user.id)}
+                          onCheckedChange={(checked) => {
+                            setBulkEditSelectedUsers((prev) => {
+                              const next = new Set(prev);
+                              if (checked) next.add(user.id);
+                              else next.delete(user.id);
+                              return next;
+                            });
+                          }}
+                        />
+                        <div className="flex-1">
+                          <div className="font-medium">
+                            {user.display_name}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            @{user.username}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                </div>
+              </div>
+
+              {/* Hidden pages checkboxes */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <Label>Dolda sidor</Label>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setBulkEditHiddenPages([])}
+                    >
+                      Visa alla
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setBulkEditHiddenPages(
+                          HIDEABLE_PAGES.map((p) => p.path)
+                        )
+                      }
+                    >
+                      Dölj alla
+                    </Button>
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {HIDEABLE_PAGES.map((page) => {
+                    const isHidden = bulkEditHiddenPages.includes(page.path);
+                    return (
+                      <label
+                        key={page.path}
+                        className="flex items-center gap-3 rounded-md border border-border/60 p-3"
+                      >
+                        <Checkbox
+                          checked={isHidden}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              setBulkEditHiddenPages((prev) =>
+                                [...prev, page.path]
+                              );
+                            } else {
+                              setBulkEditHiddenPages((prev) =>
+                                prev.filter((p) => p !== page.path)
+                              );
+                            }
+                          }}
+                        />
+                        <span className="text-sm">{page.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-coop-gray-900">
+                  Klicka på en sida för att {isAdmin ? "dölja" : "visa"} den för valda användarna.
+                </p>
+              </div>
+
+              {/* Warning */}
+              <div className="rounded-md bg-yellow-50 p-3 text-sm text-yellow-800">
+                <p className="font-semibold mb-1">Var försiktig!</p>
+                <p>
+                  Den häråtgärden gäller för {bulkEditSelectedUsers.size} valda
+                  användare och kan inte ångras.
+                </p>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setShowBulkEditHiddenPages(false)}
+              >
+                Avbryt
+              </Button>
+              <Button
+                onClick={async () => {
+                  if (bulkEditSelectedUsers.size === 0) {
+                    setError("Välj åtminstone en användare");
+                    return;
+                  }
+                  setSaving(true);
+                  setError("");
+                  try {
+                    for (const userId of bulkEditSelectedUsers) {
+                      const { error: updateError } = await supabase
+                        .from("app_users")
+                        .update({ hidden_pages: bulkEditHiddenPages })
+                        .eq("id", userId);
+                      if (updateError) throw updateError;
+                    }
+                    logAudit(
+                      currentUser?.id ?? null,
+                      "bulk_hidden_pages_update",
+                      "app_users",
+                      null,
+                      { count: bulkEditSelectedUsers.size, pages: bulkEditHiddenPages }
+                    );
+                    setShowBulkEditHiddenPages(false);
+                    setBulkEditSelectedUsers(new Set());
+                    setBulkEditSearch("");
+                  } catch (e) {
+                    setError("Misslyckades att spara ändringar");
+                    console.error(e);
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                disabled={saving}
+              >
+                {saving ? "Sparar..." : "Spara ändringar"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* ──────────────────── STORES TAB ──────────────────── */}
+        {isAdmin && (
+          <TabsContent value="stores" className="mt-6">
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-xl font-semibold">Butiksregister</h2>
+                <p className="text-sm text-coop-gray-900">
+                  {filteredStores.length} av {stores.length} butiker
+                </p>
+              </div>
+              {/* Desktop-only import/create buttons */}
+              {!isMobile && (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,.txt"
+                    className="hidden"
+                    onChange={handleCsvFileChange}
+                  />
+                  <Button
+                    variant="outline"
+                    className="rounded-full gap-1.5"
+                    onClick={() => csvInputRef.current?.click()}
+                    disabled={csvImporting}
+                  >
+                    <Upload className="h-4 w-4" />
+                    {csvImporting ? "Importerar..." : "Importera CSV"}
+                  </Button>
+                  <Button
+                    className="rounded-full"
+                    onClick={() => {
+                      setShowCreateStore(true);
+                      setError("");
+                    }}
+                  >
+                    Skapa butik
                   </Button>
                 </div>
               )}
@@ -2158,175 +2381,6 @@ function AccountsPage() {
               hierarchy_level: "anvandare",
               employee_group: "",
               storeIds: [],
-            });
-          }
-        }}
-      >
-        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Nytt konto</DialogTitle>
-          </DialogHeader>
-
-      {/* BULK HIDDEN PAGES MODAL */
-      <Dialog
-        open={showBulkHiddenPages}
-        onOpenChange={(o) => {
-          setShowBulkHiddenPages(o);
-          if (!o) {
-            setBulkSelectedUserIds(new Set());
-            setBulkHiddenPages([]);
-            setBulkHiddenPagesError("");
-          }
-        }}
-      >
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Massa-synlighet: dolda sidor</DialogTitle>
-            <DialogDescription>
-              Markera användare och välj vilka sidor som ska döljas eller visas för dem.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="p-4 space-y-4">
-            {/* Användare ur vald lista */}
-            <div>
-              <Label className="block text-sm font-medium mb-1">
-                Välj användare
-              </Label>
-              <div className="h-64 overflow-y-auto border border-border/60 rounded-lg p-2">
-                {filteredUsers.map((u) => {
-                  const isSelected = bulkSelectedUserIds.has(u.id);
-                  return (
-                    <Checkbox
-                      key={u.id}
-                      checked={isSelected}
-                      onCheckedChange={(checked) => {
-                        if (isSelected) {
-                          setBulkSelectedUserIds((prev) => {
-                            const next = new Set(prev);
-                            next.delete(u.id);
-                            return next;
-                          });
-                        } else {
-                          setBulkSelectedUserIds((prev) => {
-                            const next = new Set(prev);
-                            next.add(u.id);
-                            return next;
-                          });
-                        }
-                      }}
-                    >
-                      <span className="flex items-center gap-2">{u.display_name}</span>
-                    </Checkbox>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sidor att dölja/visa */}
-            <div>
-              <Label className="block text-sm font-medium mb-1">
-                Sidor
-              </Label>
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                {HIDEABLE_PAGES.map((page) => {
-                  const isPageChecked = (bulkHiddenPages ?? []).includes(page.path);
-                  return (
-                    <Checkbox
-                      key={page.path}
-                      checked={isPageChecked}
-                      onCheckedChange={(checked) => {
-                        const next = checked
-                          ? Array.from(new Set([...(bulkHiddenPages ?? []), page.path]))
-                          : (bulkHiddenPages ?? []).filter((p) => p !== page.path);
-                        setBulkHiddenPages(next);
-                      }}
-                    >
-                      <span>{page.label}</span>
-                    </Checkbox>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setShowBulkHiddenPages(false);
-              }}
-            >
-              Avbryt
-            </Button>
-            <Button
-              variant="primary"
-              onClick={async () => {
-                if (bulkSelectedUserIds.size === 0) {
-                  setBulkHiddenPagesError("Välj minst en användare.");
-                  return;
-                }
-                if (bulkHiddenPages.length === 0 && bulkSelectedUserIds.size > 0) {
-                  // Clear hidden pages for all selected users
-                  setBulkHiddenPagesSaving(true);
-                  try {
-                    await Promise.all(
-                      Array.from(bulkSelectedUserIds).map(async (userId) => {
-                        await supabase
-                          .from("app_users")
-                          .update({ hidden_pages: [] })
-                          .eq("id", userId);
-                      })
-                    );
-                    await fetchUsers();
-                    // Refresh auth context for current admin if they were affected
-                    if (bulkSelectedUserIds.has(currentUser.id)) {
-                      await refreshUser({ ...currentUser, hidden_pages: [] } as AppUser);
-                    }
-                  } catch (err) {
-                    setBulkHiddenPagesError(
-                      "Ett fel uppstod vid sparande av dolda sidor."
-                    );
-                  } finally {
-                    setBulkHiddenPagesSaving(false);
-                  }
-                } else if (bulkHiddenPages.length > 0 && bulkSelectedUserIds.size > 0) {
-                  // Set hidden pages for all selected users
-                  setBulkHiddenPagesSaving(true);
-                  try {
-                    await Promise.all(
-                      Array.from(bulkSelectedUserIds).map(async (userId) => {
-                        await supabase
-                          .from("app_users")
-                          .update({ hidden_pages: bulkHiddenPages })
-                          .eq("id", userId);
-                      })
-                    );
-                    await fetchUsers();
-                    // Refresh auth context for current admin if they were affected
-                    if (bulkSelectedUserIds.has(currentUser.id)) {
-                      await refreshUser({ ...currentUser, hidden_pages: bulkHiddenPages } as AppUser);
-                    }
-                  } catch (err) {
-                    setBulkHiddenPagesError(
-                      "Ett fel uppstod vid sparande av dolda sidor."
-                    );
-                  } finally {
-                    setBulkHiddenPagesSaving(false);
-                  }
-                }
-              }}
-            >
-              {bulkHiddenPagesSaving ? "Sparar..." : "Spara"}
-            </Button>
-            {bulkHiddenPagesError && (
-              <p className="text-sm text-destructive mt-2">{bulkHiddenPagesError}</p>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* CREATE STORE */}
               pin: "",
               barcode: "",
               forening_id: "",
