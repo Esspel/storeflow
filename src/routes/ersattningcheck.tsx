@@ -41,6 +41,7 @@ import {
   Calendar,
   Filter,
   Plus,
+  RotateCcw,
 } from "lucide-react";
 // Re-export from shelfLife.ts for compatibility with existing imports
 import {
@@ -687,6 +688,8 @@ function ErstatningsCheckPage() {
   // Filter state for shelf life data (#6)
   const [shelfLifeStatusFilter, setShelfLifeStatusFilter] = useState<string[]>([]);
   const [brandFilter, setBrandFilter] = useState<string[]>([]);
+  // Track SAP article IDs imported via delivery note upload for undo
+  const [importedSapArticleIds, setImportedSapArticleIds] = useState<Set<string>>(new Set());
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [deliveryDateFilter, setDeliveryDateFilter] = useState("");
   const [brands, setBrands] = useState<string[]>([]);
@@ -902,10 +905,50 @@ function ErstatningsCheckPage() {
       const parsed = await parseDeliveryNoteExcel(file);
       setDeliveryNotes(parsed.rows);
       await handleMatchProducts(parsed.rows);
+      // Track imported SAP article IDs for undo functionality
+      const importedIds = new Set<string>(
+        parsed.rows
+          .filter((row) => row.sapProduktId)
+          .map((row) => String(row.sapProduktId).trim())
+      );
+      setImportedSapArticleIds(importedIds);
       setImportSuccess(`Importerade och sparade ${parsed.totalRows} artiklar`);
     } catch (error) {
       console.error("Import error:", error);
       setImportError("Kunde inte importera filen. Kontrollera formatet.");
+      setImportedSapArticleIds(new Set());
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Undo a delivery note upload: remove the imported articles' rows from
+  // products and store_product_deliveries, then reset local import state.
+  const undoImport = async () => {
+    if (importedSapArticleIds.size === 0) return;
+    const ids = Array.from(importedSapArticleIds);
+    setIsLoading(true);
+    try {
+      await supabase
+        .from("store_product_deliveries")
+        .delete()
+        .eq("store_id", activeStore!.id)
+        .in("sap_article_id", ids);
+      await supabase
+        .from("products")
+        .delete()
+        .eq("store_id", activeStore!.id)
+        .in("sap_article_id", ids);
+      setImportedSapArticleIds(new Set());
+      setDeliveryNotes([]);
+      setMatchResults([]);
+      setImportSuccess(null);
+      await loadShelfLifeData();
+      invalidateProductsCache();
+      toast.success(`Ångrade uppladdning av ${ids.length} artiklar.`);
+    } catch (error) {
+      console.error("Undo import error:", error);
+      toast.error("Kunde inte ångra uppladdningen.");
     } finally {
       setIsLoading(false);
     }
@@ -1419,6 +1462,39 @@ function ErstatningsCheckPage() {
       }
     }
 
+    // Build a global per-article SAP site map so each article is fetched from
+    // the SAP site of the store it actually belongs to (all stores, not just
+    // the active one). Fall back to the active store's site when unknown.
+    const articleToSiteId = new Map<string, string>();
+    for (const p of existingProducts ?? []) {
+      if (p.sap_article_id && p.store_id && p.store_id !== activeStore!.id) {
+        articleToSiteId.set(p.sap_article_id, p.store_id);
+      } else if (p.sap_article_id && p.store_id === activeStore!.id) {
+        articleToSiteId.set(p.sap_article_id, activeStore!.sap_site_id ?? activeStore!.id);
+      }
+    }
+    // Resolve any store_id values to their sap_site_id via the stores table.
+    const distinctStoreIds = Array.from(
+      new Set([...articleToSiteId.values()].filter((v) => v !== activeStore!.id && v !== activeStore!.sap_site_id)),
+    );
+    if (distinctStoreIds.length > 0) {
+      const storeSiteById = new Map<string, string>();
+      for (const storeChunk of chunk(distinctStoreIds, 100)) {
+        const { data: storeRows, error: storeError } = await supabase
+          .from("stores")
+          .select("id, sap_site_id")
+          .in("id", storeChunk);
+        if (storeError) throw storeError;
+        for (const s of storeRows ?? []) {
+          if (s.id) storeSiteById.set(s.id, s.sap_site_id ?? s.id);
+        }
+      }
+      for (const [articleId, target] of articleToSiteId) {
+        const resolved = storeSiteById.get(target);
+        if (resolved) articleToSiteId.set(articleId, resolved);
+      }
+    }
+
     // Bounded-concurrency fetch
     const CONCURRENCY = 6;
     const fetchResults = await runWithConcurrencySettled(
@@ -1479,7 +1555,10 @@ function ErstatningsCheckPage() {
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
-              : await fetchSapProductData(activeStore!.sap_site_id ?? activeStore!.id, sapArticleId)
+              : await fetchSapProductData(
+                  articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
+                  sapArticleId,
+                )
                   .then((data) => (data ? { sapArticleId, data, success: true, type: "direct_success" } : { sapArticleId, error: "No data from SAP", success: false, type: "no_data" }))
                   .catch((error) => {
                     console.error(`[SAP fetch] Direct error for article ${sapArticleId}:`, error);
@@ -1842,6 +1921,42 @@ function ErstatningsCheckPage() {
       }
     }
 
+    // Build a global per-article SAP site map so each article is fetched from
+    // the SAP site of the store it actually belongs to (all stores, not just
+    // the active one). Fall back to the active store's site when unknown.
+    const articleToSiteId = new Map<string, string>();
+    for (const p of existingProducts ?? []) {
+      if (p.sap_article_id && p.store_id && p.store_id !== activeStore!.id) {
+        articleToSiteId.set(p.sap_article_id, p.store_id);
+      } else if (p.sap_article_id && p.store_id === activeStore!.id) {
+        articleToSiteId.set(p.sap_article_id, activeStore!.sap_site_id ?? activeStore!.id);
+      }
+    }
+    const distinctStoreIds = Array.from(
+      new Set(
+        [...articleToSiteId.values()].filter(
+          (v) => v !== activeStore!.id && v !== activeStore!.sap_site_id,
+        ),
+      ),
+    );
+    if (distinctStoreIds.length > 0) {
+      const storeSiteById = new Map<string, string>();
+      for (const storeChunk of chunk(distinctStoreIds, 100)) {
+        const { data: storeRows, error: storeError } = await supabase
+          .from("stores")
+          .select("id, sap_site_id")
+          .in("id", storeChunk);
+        if (storeError) throw storeError;
+        for (const s of storeRows ?? []) {
+          if (s.id) storeSiteById.set(s.id, s.sap_site_id ?? s.id);
+        }
+      }
+      for (const [articleId, target] of articleToSiteId) {
+        const resolved = storeSiteById.get(target);
+        if (resolved) articleToSiteId.set(articleId, resolved);
+      }
+    }
+
     // Bounded-concurrency fetch: avoids flooding the Chrome Extension message
     // port (or the browser connection pool) with thousands of simultaneous
     // requests, which previously caused timeouts and mass failures.
@@ -1904,7 +2019,10 @@ function ErstatningsCheckPage() {
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
-              : await fetchSapProductData(activeStore!.sap_site_id ?? activeStore!.id, sapArticleId)
+              : await fetchSapProductData(
+                  articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
+                  sapArticleId,
+                )
                   .then((data) => (data ? { sapArticleId, data, success: true, type: "direct_success" } : { sapArticleId, error: "No data from SAP", success: false, type: "no_data" }))
                   .catch((error) => {
                     console.error(`[SAP fetch] Direct error for article ${sapArticleId}:`, error);
@@ -4363,7 +4481,22 @@ function ErstatningsCheckPage() {
       {importSuccess && (
         <Alert className="mb-4 flex items-start justify-between gap-3">
           <CheckCircle2 className="h-4 w-4" />
-          <AlertDescription>{importSuccess}</AlertDescription>
+          <div className="flex-1">
+            <AlertDescription>{importSuccess}</AlertDescription>
+            {importedSapArticleIds.size > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2 flex items-center gap-1"
+                onClick={() => void undoImport()}
+                disabled={isLoading}
+              >
+                <RotateCcw size={14} />
+                Ångra uppladdning
+              </Button>
+            )}
+          </div>
           <Button
             type="button"
             variant="ghost"
