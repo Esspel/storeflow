@@ -1350,10 +1350,13 @@ function SchemaPage() {
       const now = new Date();
       const currWeek = getISOWeek(now);
       const currYear = now.getFullYear();
-      const current =
-        rows.find((r) => r.week_number === currWeek && r.year === currYear) ?? rows[0];
-      setActiveImport(current);
-      setSelectedWeek({ weekNumber: current.week_number, year: current.year });
+      // Ingen import för aktuell vecka — stanna på aktuell vecka (idag)
+      // i stället för att hoppa till senaste veckan i databasen.
+      const current = rows.find((r) => r.week_number === currWeek && r.year === currYear);
+      if (current) {
+        setActiveImport(current);
+        setSelectedWeek({ weekNumber: current.week_number, year: current.year });
+      }
     }
   }
 
@@ -2148,9 +2151,16 @@ function SchemaPage() {
       (r) => r.week_number === selectedWeek.weekNumber && r.year === selectedWeek.year,
     ) ?? null;
 
-  // Navigate to a week: update selectedWeek and sync activeImport
+  // Navigate to a week: update selectedWeek and sync activeImport.
+  // När man landar på aktuell vecka (eller en vecka utan import) ska dagen
+  // vara idag — annars visas senaste DB-veckan med fel dag.
   function navigateToWeek(weekNumber: number, year: number) {
     setSelectedWeek({ weekNumber, year });
+    const today = new Date();
+    if (weekNumber === getISOWeek(today) && year === today.getFullYear()) {
+      const d = today.getDay();
+      setSelectedDayIndex(d === 0 ? 6 : d - 1);
+    }
     const imp = imports.find((r) => r.week_number === weekNumber && r.year === year) ?? null;
     if (imp?.id !== activeImport?.id) {
       setActiveImport(imp);
