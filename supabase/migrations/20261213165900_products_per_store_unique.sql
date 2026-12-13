@@ -78,7 +78,26 @@ BEGIN
   END IF;
 END $$;
 
--- 6. Lägg till komposit-FK från store_product_deliveries
+-- 6. Seeda saknade produkt-rader: leveranser i butik B kan ha pekat (via den
+--    gamla globala FK:n) på en produkt som bara fanns i butik A. Utan seedning
+--    failar komposit-FK:n (23503). Namn/brand/bnr tas från leveransen.
+INSERT INTO public.products (store_id, sap_article_id, name, brand, bnr)
+SELECT d.store_id,
+       d.sap_article_id,
+       COALESCE(NULLIF(MAX(d.product_name), ''), d.sap_article_id),
+       MAX(d.brand),
+       MAX(d.bnr)
+FROM public.store_product_deliveries d
+WHERE d.store_id IS NOT NULL
+  AND d.sap_article_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM public.products p
+    WHERE p.store_id = d.store_id AND p.sap_article_id = d.sap_article_id
+  )
+GROUP BY d.store_id, d.sap_article_id
+ON CONFLICT (store_id, sap_article_id) DO NOTHING;
+
+-- 7. Lägg till komposit-FK från store_product_deliveries
 DO $$
 BEGIN
   IF NOT EXISTS (
