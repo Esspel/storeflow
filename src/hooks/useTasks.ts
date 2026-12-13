@@ -71,25 +71,37 @@ export async function fetchUnifiedTasks(
   userStores: Array<{ id: string }>,
   userId: string | null,
 ): Promise<UnifiedTask[]> {
-  // Fetch regular tasks
-  let regularQuery = supabase
-    .from("tasks")
-    .select(
-      "*, store:stores(*), steps:task_steps(*), questions:task_questions(*), assignees:task_assignees(*, user:app_users(id,display_name,username), group:user_groups(id,name)), images:task_images(*)",
-    )
-    .order("created_at", { ascending: false })
-    .limit(500);
-
-  if (storeId) {
-    regularQuery = regularQuery.eq("store_id", storeId);
-  } else if (userStores.length > 0) {
-    regularQuery = regularQuery.in(
-      "store_id",
-      userStores.map((s) => s.id),
-    );
+  // Paginera alla uppgifter (ingen tyst 500-gräns). Fel kastas vidare så
+  // hookens error-state sätts i stället för en tom lista.
+  const regularData: any[] = [];
+  {
+    const PAGE = 1000;
+    let from = 0;
+    while (true) {
+      let q = supabase
+        .from("tasks")
+        .select(
+          "*, store:stores(*), steps:task_steps(*), questions:task_questions(*), assignees:task_assignees(*, user:app_users(id,display_name,username), group:user_groups(id,name)), images:task_images(*)",
+        )
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (storeId) {
+        q = q.eq("store_id", storeId);
+      } else if (userStores.length > 0) {
+        q = q.in(
+          "store_id",
+          userStores.map((s) => s.id),
+        );
+      }
+      const { data, error } = await q;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      regularData.push(...data);
+      if (data.length < PAGE) break;
+      from += PAGE;
+    }
   }
-
-  const [{ data: regularData }] = await Promise.all([regularQuery]);
 
   const regularTasks = (regularData ?? []).map((t) => ({
     ...t,

@@ -564,21 +564,34 @@ function TasksPage() {
   const tasksQuery = useQuery({
     queryKey: storeQueryKeys.tasks(activeStore?.id),
     queryFn: async () => {
-      let q = supabase
-        .from("tasks")
-        .select(
-          "*, store:stores(*), steps:task_steps(*), questions:task_questions(*), assignees:task_assignees(*, user:app_users(id,display_name,username), group:user_groups(id,name)), images:task_images(*)",
-        )
-        .order("created_at", { ascending: false })
-        .limit(1000);
-      if (activeStore) q = q.eq("store_id", activeStore.id);
-      else if (userStores.length > 0)
-        q = q.in(
-          "store_id",
-          userStores.map((s) => s.id),
-        );
-      const { data } = await q;
-      return (data ?? []) as TaskFull[];
+      // Paginera alla uppgifter; kasta fel så react-query yttar det
+      // (tidigare doldes fel och visade tom lista).
+      const all: TaskFull[] = [];
+      const PAGE = 1000;
+      let from = 0;
+      while (true) {
+        let q = supabase
+          .from("tasks")
+          .select(
+            "*, store:stores(*), steps:task_steps(*), questions:task_questions(*), assignees:task_assignees(*, user:app_users(id,display_name,username), group:user_groups(id,name)), images:task_images(*)",
+          )
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (activeStore) q = q.eq("store_id", activeStore.id);
+        else if (userStores.length > 0)
+          q = q.in(
+            "store_id",
+            userStores.map((s) => s.id),
+          );
+        const { data, error } = await q;
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+        all.push(...(data as TaskFull[]));
+        if (data.length < PAGE) break;
+        from += PAGE;
+      }
+      return all;
     },
     enabled: !!user,
   });
@@ -776,7 +789,7 @@ function TasksPage() {
   const tomorrowStr = (() => {
     const d = getSimulatedDate();
     d.setDate(d.getDate() + 1);
-    return d.toISOString().slice(0, 10);
+    return localDateStr(d);
   })();
 
   const completingRef = useRef<Set<string>>(new Set());
@@ -838,7 +851,7 @@ function TasksPage() {
       const dueTimeStr = `${String(dueH).padStart(2, "0")}:${String(dueM).padStart(2, "0")}`;
       const dt = new Date(todayStr + "T00:00:00");
       dt.setHours(dueH, dueM, 0, 0);
-      await supabase.from("tasks").insert({
+      const { error: insertError } = await supabase.from("tasks").insert({
         title: `${entry.supplier} — Varumottagning`,
         description: `${entry.flow_name} · ${entry.delivery_time}`,
         category: "Drift",
@@ -852,6 +865,11 @@ function TasksPage() {
         assigned_to: user?.id,
         delivery_entry_id: entryId,
       });
+      // 23505 = unique-index tasks_delivery_entry_due_unique: uppgiften
+      // skapades redan av ett parallellt anrop — hoppa över tyst.
+      if (insertError && (insertError as { code?: string }).code !== "23505") {
+        console.error("Kunde inte skapa leveransuppgift:", insertError);
+      }
     }
     setGeneratingDeliveries(false);
     setShowDeliveryModal(false);
@@ -872,49 +890,53 @@ function TasksPage() {
   const confirmAssignees = async (taskIds: string[]) => {
     setConfirmSaving(true);
     const errors: string[] = [];
-    for (const taskId of taskIds) {
-      const override = assigneeOverrides[taskId];
-      try {
-        if (override) {
-          // Radera och återinför i en transaktion för att förhindra dataförlust
-          const { error: delError } = await supabase
-            .from("task_assignees")
-            .delete()
-            .eq("task_id", taskId);
-          if (delError) {
-            errors.push(`Kunde inte uppdatera tilldelning för ${taskId}: ${delError.message}`);
-            continue;
-          }
-          const { error: insError } = await supabase
-            .from("task_assignees")
-            .insert({ task_id: taskId, user_id: override });
-          if (insError) {
-            errors.push(`Kunde inte spara ny tilldelning för ${taskId}: ${insError.message}`);
-            continue;
-          }
-          const { error: updError } = await supabase
-            .from("tasks")
-            .update({ assignee_confirmed: true, assigned_to: override })
-            .eq("id", taskId);
-          if (updError) {
-            errors.push(`Kunde inte markera uppgift ${taskId} som bekräftad: ${updError.message}`);
-            continue;
-          }
-        } else {
-          const { error: updError } = await supabase
-            .from("tasks")
-            .update({ assignee_confirmed: true })
-            .eq("id", taskId);
-          if (updError) {
-            errors.push(`Kunde inte bekräfta uppgift ${taskId}: ${updError.message}`);
-            continue;
+    // Bulk: en delete, en insert och en update per grupp av overrides
+    // i stället för 3 anrop per uppgift.
+    const overrideIds = taskIds.filter((id) => assigneeOverrides[id]);
+    const plainIds = taskIds.filter((id) => !assigneeOverrides[id]);
+    try {
+      if (overrideIds.length > 0) {
+        const { error: delError } = await supabase
+          .from("task_assignees")
+          .delete()
+          .in("task_id", overrideIds);
+        if (delError) errors.push(`Kunde inte uppdatera tilldelning: ${delError.message}`);
+        else {
+          const rows = overrideIds.map((taskId) => ({
+            task_id: taskId,
+            user_id: assigneeOverrides[taskId],
+          }));
+          const { error: insError } = await supabase.from("task_assignees").insert(rows);
+          if (insError) errors.push(`Kunde inte spara nya tilldelningar: ${insError.message}`);
+          else {
+            // assigned_to speglar endast första override — per-rad-update
+            // behövs eftersom varje uppgift kan ha olika användare.
+            const updResults = await Promise.allSettled(
+              overrideIds.map((taskId) =>
+                supabase
+                  .from("tasks")
+                  .update({ assignee_confirmed: true, assigned_to: assigneeOverrides[taskId] })
+                  .eq("id", taskId),
+              ),
+            );
+            for (const [i, r] of updResults.entries()) {
+              if (r.status === "rejected" || (r.value && "error" in r.value && r.value.error)) {
+                errors.push(`Kunde inte markera uppgift ${overrideIds[i]} som bekräftad`);
+              }
+            }
           }
         }
-      } catch (err) {
-        console.error("Error in confirmAssignees for task", taskId, err);
-        errors.push(`Oväntat fel för uppgift ${taskId}`);
-        toast.error(`Fel vid bekräftelse av uppgift ${taskId}`);
       }
+      if (plainIds.length > 0) {
+        const { error: updError } = await supabase
+          .from("tasks")
+          .update({ assignee_confirmed: true })
+          .in("id", plainIds);
+        if (updError) errors.push(`Kunde inte bekräfta uppgifter: ${updError.message}`);
+      }
+    } catch (err) {
+      console.error("Error in confirmAssignees:", err);
+      errors.push("Oväntat fel vid bekräftelse av tilldelningar");
     }
 
     if (errors.length > 0) {
@@ -1056,7 +1078,7 @@ function TasksPage() {
     if (!isManager || assigneeConfirmDismissed) return;
     const tomorrow = getSimulatedDate();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowStr = tomorrow.toISOString().slice(0, 10);
+    const tomorrowStr = localDateStr(tomorrow);
     const dueTomorrow = tasks.filter(
       (t) =>
         (t as TaskFull & { assignee_confirmed?: boolean | null }).assignee_confirmed === false &&
@@ -2004,13 +2026,14 @@ function TasksPage() {
     const updates: Record<string, unknown> = {};
     if (futureBulkContent.trim()) updates.description = futureBulkContent.trim();
     await supabase.from("tasks").update(updates).in("id", ids);
+    // Bulk: en delete + en insert för alla förekomster i stället för per rad
+    await supabase.from("task_assignees").delete().in("task_id", ids);
+    const allRows: { task_id: string; user_id?: string; group_id?: string }[] = [];
     for (const tid of ids) {
-      await supabase.from("task_assignees").delete().eq("task_id", tid);
-      const rows: { task_id: string; user_id?: string; group_id?: string }[] = [];
-      futureBulkAssigneeUserIds.forEach((uid) => rows.push({ task_id: tid, user_id: uid }));
-      futureBulkAssigneeGroupIds.forEach((gid) => rows.push({ task_id: tid, group_id: gid }));
-      if (rows.length > 0) await supabase.from("task_assignees").insert(rows);
+      futureBulkAssigneeUserIds.forEach((uid) => allRows.push({ task_id: tid, user_id: uid }));
+      futureBulkAssigneeGroupIds.forEach((gid) => allRows.push({ task_id: tid, group_id: gid }));
     }
+    if (allRows.length > 0) await supabase.from("task_assignees").insert(allRows);
     logAudit(user?.id ?? null, "task.bulk_future_edit", "tasks", ids[0] ?? "", {
       count: ids.length,
     });
@@ -2214,10 +2237,13 @@ function TasksPage() {
       assigneeRows.push({ task_id: "__placeholder", group_id: gid }),
     );
 
-    for (const tid of affectedIds) {
-      await supabase.from("task_steps").delete().eq("task_id", tid);
-      if (validSteps.length > 0) {
-        await supabase.from("task_steps").insert(
+    // Bulk: 3 deletes (.in) + fan-out-inserts i stället för 6 anrop per
+    // berörd uppgift. Fönstret för partiella skrivningar krymper kraftigt;
+    // full atomik kräver RPC (shortcut: ingen RPC här, bulk räcker).
+    await supabase.from("task_steps").delete().in("task_id", affectedIds);
+    if (validSteps.length > 0) {
+      await supabase.from("task_steps").insert(
+        affectedIds.flatMap((tid) =>
           validSteps.map((s, i) => ({
             task_id: tid,
             label: s.label,
@@ -2226,11 +2252,13 @@ function TasksPage() {
             is_done: false,
             link_url: s.link_url || null,
           })),
-        );
-      }
-      await supabase.from("task_questions").delete().eq("task_id", tid);
-      if (validQuestions.length > 0) {
-        await supabase.from("task_questions").insert(
+        ),
+      );
+    }
+    await supabase.from("task_questions").delete().in("task_id", affectedIds);
+    if (validQuestions.length > 0) {
+      await supabase.from("task_questions").insert(
+        affectedIds.flatMap((tid) =>
           validQuestions.map((q, i) => ({
             task_id: tid,
             label: q.label,
@@ -2239,11 +2267,14 @@ function TasksPage() {
             sort_order: i,
             link_url: q.link_url || null,
           })),
-        );
-      }
-      await supabase.from("task_assignees").delete().eq("task_id", tid);
-      const rows = assigneeRows.map((r) => ({ ...r, task_id: tid }));
-      if (rows.length > 0) await supabase.from("task_assignees").insert(rows);
+        ),
+      );
+    }
+    await supabase.from("task_assignees").delete().in("task_id", affectedIds);
+    if (assigneeRows.length > 0) {
+      await supabase
+        .from("task_assignees")
+        .insert(affectedIds.flatMap((tid) => assigneeRows.map((r) => ({ ...r, task_id: tid }))));
     }
 
     logAudit(user?.id ?? null, "task.edit", "tasks", editTask.id, { title: coreUpdates.title });

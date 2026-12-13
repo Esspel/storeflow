@@ -82,6 +82,7 @@ import { GdprImageReminder } from "@/components/gdpr-image-reminder";
 import { ImportDialog, type ImportDialogResult } from "@/components/import-dialog";
 import { cn, sanitizeCsvCell } from "@/lib/utils";
 import { exportTextAsCSV, parseCSVLine } from "@/lib/csv";
+import { localDateStr } from "@/lib/task-utils";
 import { haptic } from "@/lib/haptic";
 import { Progress } from "@/components/ui/progress";
 
@@ -420,10 +421,11 @@ function KundrundaPage() {
     const pending = { ...pendingSyncRef.current };
     if (Object.keys(pending).length === 0) return;
     setSyncStatus("syncing");
-    try {
-      for (const resp of Object.values(pending)) {
+    // Parallellt; ta bara bort poster som faktiskt lyckades (fel = behåll för retry).
+    const results = await Promise.allSettled(
+      Object.values(pending).map(async (resp) => {
         if (resp.id && resp.id !== "pending") {
-          await supabase
+          const { error } = await supabase
             .from("kundrunda_responses")
             .update({
               result: resp.result,
@@ -433,13 +435,13 @@ function KundrundaPage() {
               sap_article_id: resp.sap_article_id,
             })
             .eq("id", resp.id);
+          if (error) throw error;
         }
         delete pendingSyncRef.current[resp.checkpoint_id];
-      }
-      setSyncStatus("online");
-    } catch {
-      setSyncStatus("offline");
-    }
+      }),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    setSyncStatus(failed > 0 ? "offline" : "online");
   };
 
   const flushPendingSyncRef = useRef(flushPendingSync);
@@ -3089,7 +3091,7 @@ function KundrundaPage() {
                 monday.setDate(now.getDate() + diffToMonday);
                 setShowAssignmentDialog({
                   storeId: activeStore!.id,
-                  weekStart: monday.toISOString().slice(0, 10),
+                  weekStart: localDateStr(monday),
                 });
               }}
             >

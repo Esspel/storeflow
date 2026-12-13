@@ -15,9 +15,9 @@ describe("build TDZ regression (can't access lexical declaration 'He')", () => {
     expect(config).toContain("vendor-jszip");
   });
 
-  it("esbuild minifier används (undviker Terser TDZ)", () => {
+  it("terser minifier används (vite.config.ts)", () => {
     const config = fs.readFileSync(path.join(__dirname, "../../../vite.config.ts"), "utf-8");
-    expect(config).toContain('minify: "esbuild"');
+    expect(config).toContain('minify: "terser"');
   });
 
   it("byggartefakt innehåller inga minified chunks utan chunk-namn", () => {

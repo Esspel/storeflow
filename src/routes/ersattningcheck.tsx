@@ -50,6 +50,7 @@ import {
   shouldIncludeInReplacement,
   getShelfLifeStatus,
 } from "@/lib/shelfLife";
+import { localDateStr } from "@/lib/task-utils";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -252,14 +253,20 @@ function getSapProductUrl(storeNumber: string | null | undefined, sapArticleId: 
 
 function parseSek(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return null;
-  const normalized = String(value).replace(/\s/g, "").replace(",", ".");
+  let normalized = String(value).replace(/\s/g, "");
+  // Svenskt format "1.234,56": tusentalsprickar bort, komma -> punkt.
+  // Utan komma ("1234.56") lämnas punkten som decimalpunkt.
+  if (normalized.includes(",")) {
+    normalized = normalized.replace(/\./g, "").replace(",", ".");
+  }
   const parsed = Number.parseFloat(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
 function calculateReimbursement(totalPrice: string | number | null | undefined) {
   const price = parseSek(totalPrice);
-  return price === null ? null : Math.max(price - 0.02, 0);
+  // Avrunda till öre. Saknas pris returneras null (aldrig påhittat belopp).
+  return price === null ? null : Math.round(price * 100) / 100;
 }
 
 function formatSek(value: number | null) {
@@ -319,7 +326,7 @@ function getDeliveryDateKey(dateValue: unknown): string | null {
   const sapDateMatch = value.match(/Date\((\d+)\)/);
   const parsed = sapDateMatch ? new Date(Number(sapDateMatch[1])) : new Date(value);
 
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+  return Number.isNaN(parsed.getTime()) ? null : localDateStr(parsed);
 }
 
 function getMappedFlow(
@@ -385,59 +392,27 @@ async function fetchAllRows(
   batchSize = 1000,
 ): Promise<any[]> {
   const all: any[] = [];
-  let lastCursor: { orderValue: unknown; id: unknown } | null = null;
   const isAscending = order?.ascending ?? false;
   const orderColumn = order?.column ?? idColumn;
-
   const eqFilters = eq ? (Array.isArray(eq) ? eq : [eq]) : [];
 
-  // Ensure select includes idColumn and orderColumn for cursor pagination
-  const selectColumns = select.split(",").map((c) => c.trim());
-  const requiredColumns = new Set([idColumn, orderColumn]);
-  for (const col of requiredColumns) {
-    if (!selectColumns.some((c) => c === col || c.startsWith(`${col}(`))) {
-      selectColumns.push(col);
-    }
-  }
-  const selectWithCursor = selectColumns.join(",");
-
+  // Offset-paginering med deterministisk ordning (orderColumn + id som
+  // tiebreak). Undviker .or()-strängar som bryter på NULL/komman i värden.
+  let from = 0;
   while (true) {
-    let query = supabaseClient.from(table).select(selectWithCursor).limit(batchSize);
-
+    let query = supabaseClient.from(table).select(select);
     for (const f of eqFilters) query = query.eq(f.column, f.value);
-
-    // Apply cursor-based pagination
-    if (lastCursor) {
-      const { orderValue, id } = lastCursor;
-      if (isAscending) {
-        query = query.or(
-          `${orderColumn}.gt.${orderValue},and(${orderColumn}.eq.${orderValue},${idColumn}.gt.${id})`,
-        );
-      } else {
-        query = query.or(
-          `${orderColumn}.lt.${orderValue},and(${orderColumn}.eq.${orderValue},${idColumn}.gt.${id})`,
-        );
-      }
-    }
-
-    // Apply deterministic ordering
     query = query.order(orderColumn, { ascending: isAscending });
     query = query.order(idColumn, { ascending: true });
+    query = query.range(from, from + batchSize - 1);
 
     const { data, error } = await query;
     if (error) throw error;
     if (!data || data.length === 0) break;
 
     all.push(...data);
-
-    // Update cursor for next iteration
-    const lastRow = data[data.length - 1];
-    lastCursor = {
-      orderValue: lastRow[orderColumn],
-      id: lastRow[idColumn],
-    };
-
     if (data.length < batchSize) break;
+    from += batchSize;
   }
   return all;
 }
@@ -1006,7 +981,7 @@ function ErstatningsCheckPage() {
           const batch = deduped.slice(i, i + UPSERT_BATCH_SIZE);
           const { error: upsertErr } = await supabase
             .from("products")
-            .upsert(batch, { onConflict: "sap_article_id", ignoreDuplicates: false });
+            .upsert(batch, { onConflict: "store_id,sap_article_id", ignoreDuplicates: false });
 
           if (upsertErr) {
             console.error("Upsert error:", upsertErr);
@@ -1053,26 +1028,13 @@ function ErstatningsCheckPage() {
           ),
         );
 
-        // Batcha insert i grupper om 500 för att hantera stora filer (>10000 rader)
-        const INSERT_BATCH_SIZE = 500;
-
-        // Ta bort gamla leveranser för dessa leveransnummer
-        if (deliveryNumbers.length > 0) {
-          await supabase
-            .from("store_product_deliveries")
-            .delete()
-            .eq("store_id", activeStore!.id)
-            .in("delivery_number", deliveryNumbers);
-        }
-
-        // Batcha inserts
-        for (let i = 0; i < deliveryRows.length; i += INSERT_BATCH_SIZE) {
-          const batch = deliveryRows.slice(i, i + INSERT_BATCH_SIZE);
-          const { error: deliveryError } = await supabase
-            .from("store_product_deliveries")
-            .insert(batch);
-          if (deliveryError) throw deliveryError;
-        }
+        // Atomisk import: en RPC-transaktion (delete + insert) per fil
+        const { error: rpcError } = await supabase.rpc("replace_store_deliveries", {
+          p_store_id: activeStore!.id,
+          p_delivery_numbers: deliveryNumbers,
+          p_rows: deliveryRows,
+        });
+        if (rpcError) throw rpcError;
       }
 
       await loadShelfLifeData();
@@ -1094,26 +1056,24 @@ function ErstatningsCheckPage() {
   // Auto-load reclamations on mount and on step change
   useEffect(() => {
     if (step === "reclamations" && activeStore?.id) {
-      supabase
-        .from("reclamations")
-        .select("*")
-        .eq("store_id", activeStore!.id)
-        .then(({ data, error }) => {
-          if (!error && data) setReclamations(data as Reclamation[]);
-        });
+      fetchAllRows(supabase, "reclamations", "*", {
+        column: "store_id",
+        value: activeStore!.id,
+      })
+        .then((data) => setReclamations(data as Reclamation[]))
+        .catch((error) => console.error("Error loading reclamations:", error));
     }
   }, [step, activeStore?.id]);
 
   // Auto-load reclamations on page mount
   useEffect(() => {
     if (!activeStore?.id) return;
-    supabase
-      .from("reclamations")
-      .select("*")
-      .eq("store_id", activeStore!.id)
-      .then(({ data, error }) => {
-        if (!error && data) setReclamations(data as Reclamation[]);
-      });
+    fetchAllRows(supabase, "reclamations", "*", {
+      column: "store_id",
+      value: activeStore!.id,
+    })
+      .then((data) => setReclamations(data as Reclamation[]))
+      .catch((error) => console.error("Error loading reclamations:", error));
   }, [activeStore?.id]);
 
   useEffect(() => {
@@ -1305,14 +1265,12 @@ function ErstatningsCheckPage() {
   async function loadReclamationStatuses() {
     if (!activeStore?.id) return;
     try {
-      const { data, error } = await supabase
-        .from("reclamations")
-        .select("sap_article_id, status, arrival_date, delivery_number")
-        .eq("store_id", activeStore!.id);
-      if (error) {
-        console.error("Error loading reclamations:", error);
-        return;
-      }
+      const data = await fetchAllRows(
+        supabase,
+        "reclamations",
+        "sap_article_id, status, arrival_date, delivery_number",
+        { column: "store_id", value: activeStore!.id },
+      );
       const map = new Map<string, string>();
       for (const row of data ?? []) {
         const existing = map.get(row.sap_article_id);
@@ -1736,7 +1694,8 @@ function ErstatningsCheckPage() {
         const { error } = await supabase
           .from("products")
           .update({ ean: update.ean, updated_at: update.updatedAt })
-          .eq("sap_article_id", update.sapArticleId);
+          .eq("sap_article_id", update.sapArticleId)
+          .eq("store_id", activeStore!.id);
         if (error) {
           console.error("Error updating EAN:", error);
         }
@@ -1779,9 +1738,11 @@ function ErstatningsCheckPage() {
     const now = new Date();
 
     // Hämta global cooldown-status (alla butiker, inte bara aktiv butik)
-    const { data: existingShelfLife } = await supabase
-      .from("product_shelf_life")
-      .select("sap_article_id, shelf_lifetime_days, next_sap_check, sap_data_missing");
+    const existingShelfLife = await fetchAllRows(
+      supabase,
+      "product_shelf_life",
+      "sap_article_id, shelf_lifetime_days, next_sap_check, sap_data_missing",
+    );
 
     const existingMap = new Map(
       (existingShelfLife ?? []).map((r: any) => [
@@ -2220,17 +2181,12 @@ function ErstatningsCheckPage() {
       }
     }
 
-    // EAN updates — check for global uniqueness before updating.
-    // The products_ean_unique constraint makes EAN globally unique across
-    // all stores, so we must avoid setting an EAN that already exists in
-    // another store. If it does, skip the update for this store.
+    // EAN updates — unique per store (products_store_ean_unique), so the
+    // same EAN may exist in other stores. Only skip when this store's
+    // article already has an EAN.
     if (eanUpdates.length > 0) {
-      // Filter eanUpdates to exclude those whose article already has an EAN in the DB.
-      // existingProductsByArticle was populated earlier before the fetch loop.
       const filteredEanUpdates = eanUpdates.filter((update) => {
         const existing = existingProductsByArticle.get(update.sapArticleId);
-        // Skip if this article already has an EAN (any value, including empty string) —
-        // it would cause Supabase unique-constraint error or overwrite existing data.
         if (existing && existing.ean != null) {
           console.warn(
             `Article ${update.sapArticleId} already has EAN ${existing.ean}, skipping update for ${update.ean}`,
@@ -2240,31 +2196,14 @@ function ErstatningsCheckPage() {
         return true;
       });
 
-      // Build a map for store-level conflicts (different stores)
-      const eanToStoreMap = new Map<string, string>();
-      for (const p of existingProducts ?? []) {
-        if (p.ean && p.store_id && p.store_id !== activeStore!.id) {
-          eanToStoreMap.set(p.ean, p.store_id);
-        }
-      }
-
-      for (const batch of chunk(filteredEanUpdates, UPSERT_BATCH_SIZE)) {
-        for (const { sapArticleId, ean, updatedAt } of batch) {
-          // Skip if this EAN already exists in another store
-          if (eanToStoreMap.has(ean)) {
-            console.warn(
-              `EAN ${ean} already exists in store ${eanToStoreMap.get(ean)}, skipping update for article ${sapArticleId}`,
-            );
-            continue;
-          }
-          const { error: eanError } = await supabase
-            .from("products")
-            .update({ ean, updated_at: updatedAt })
-            .eq("sap_article_id", sapArticleId)
-            .eq("store_id", activeStore!.id);
-          if (eanError) {
-            console.error("Error updating EAN:", eanError);
-          }
+      for (const { sapArticleId, ean, updatedAt } of filteredEanUpdates) {
+        const { error: eanError } = await supabase
+          .from("products")
+          .update({ ean, updated_at: updatedAt })
+          .eq("sap_article_id", sapArticleId)
+          .eq("store_id", activeStore!.id);
+        if (eanError) {
+          console.error("Error updating EAN:", eanError);
         }
       }
     }
@@ -2452,11 +2391,11 @@ function ErstatningsCheckPage() {
       setTestFixtureSapId(sapArticleId);
       await loadShelfLifeData();
       if (includeReclamation) {
-        const { data } = await supabase
-          .from("reclamations")
-          .select("*")
-          .eq("store_id", activeStore!.id);
-        if (data) setReclamations(data as Reclamation[]);
+        const data = await fetchAllRows(supabase, "reclamations", "*", {
+          column: "store_id",
+          value: activeStore!.id,
+        });
+        setReclamations(data as Reclamation[]);
       }
       toast.success("Testdata skapad. Den är märkt TESTDATA och kan rensas från testsidan.");
       return sapArticleId;
@@ -2536,10 +2475,10 @@ function ErstatningsCheckPage() {
     try {
       const [
         deliveriesData,
-        reclamationResult,
+        reclamationData,
         masterData,
-        storesWithProductsResult,
-        allReclamationsResult,
+        _storesWithProductsData,
+        allReclamationsData,
         allDeliveriesData,
       ] = await Promise.all([
         fetchAllRows(
@@ -2549,19 +2488,19 @@ function ErstatningsCheckPage() {
           { column: "store_id", value: activeStore!.id },
           { column: "arrival_date", ascending: false },
         ),
-        supabase
-          .from("reclamations")
-          .select(
-            "sap_article_id, status, created_at, amount, store_id, arrival_date, best_before_date, delivery_number",
-          )
-          .eq("store_id", activeStore!.id),
+        fetchAllRows(
+          supabaseClient,
+          "reclamations",
+          "sap_article_id, status, created_at, amount, store_id, arrival_date, best_before_date, delivery_number",
+          { column: "store_id", value: activeStore!.id },
+        ),
         fetchAllRows(
           supabaseClient,
           "product_shelf_life",
           "sap_article_id, shelf_lifetime_days, default_compensation_price_ore",
         ),
-        supabase.from("products").select("store_id").not("store_id", "is", null),
-        supabase.from("reclamations").select("*").not("store_id", "is", null),
+        fetchAllRows(supabaseClient, "products", "store_id"),
+        fetchAllRows(supabaseClient, "reclamations", "*"),
         fetchAllRows(
           supabaseClient,
           "store_product_deliveries",
@@ -2571,8 +2510,6 @@ function ErstatningsCheckPage() {
         ),
       ]);
       if (!deliveriesData) throw new Error("No delivery data returned");
-      if (reclamationResult?.error) throw reclamationResult.error;
-      const reclamationData = reclamationResult?.data ?? [];
       setDeliveryStatistics(
         (deliveriesData ?? []).map((row: any) => ({
           sap_article_id: row.sap_article_id,
@@ -2690,7 +2627,7 @@ function ErstatningsCheckPage() {
               baseDate.getMonth(),
               baseDate.getDate() - (daysCount - 1 - i),
             );
-            const key = d.toISOString().split("T")[0];
+            const key = localDateStr(d);
             const dayReclamations = (reclamationsForPeriod ?? []).filter(
               (row: any) => row?.status === "Löst" && row?.created_at?.startsWith(key),
             );
@@ -2813,7 +2750,9 @@ function ErstatningsCheckPage() {
         .sort((a, b) => b.badDeliveryCount - a.badDeliveryCount)
         .slice(0, 5);
 
-      const allReclamations = allReclamationsResult?.data ?? [];
+      const allReclamations = (allReclamationsData ?? []).filter(
+        (row: any) => row.store_id != null,
+      );
       const allStoresReclamationsForPeriod = allReclamations.filter((row: any) => {
         const d = new Date(row.created_at);
         return d >= periodStart && d <= periodEnd;
@@ -2851,7 +2790,7 @@ function ErstatningsCheckPage() {
           const now = new Date();
           return Array.from({ length: 30 }, (_, i) => {
             const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (29 - i));
-            const key = d.toISOString().split("T")[0];
+            const key = localDateStr(d);
             const dayReclamations = allStoresReclamationsForPeriod.filter(
               (row: any) => row.status === "Löst" && row.created_at?.startsWith(key),
             );
@@ -2956,38 +2895,39 @@ function ErstatningsCheckPage() {
           }));
 
         if (newProducts.length > 0) {
-          await supabase.from("products").upsert(newProducts, { onConflict: "sap_article_id" });
+          await supabase
+            .from("products")
+            .upsert(newProducts, { onConflict: "store_id,sap_article_id" });
         }
 
-        // Nu infoga leveransrader för denna batch
-        for (const u of batch) {
-          // Skriv ny leveransrad till store_product_deliveries
-          await supabase.from("store_product_deliveries").insert({
+        // Nu infoga leveransrader för denna batch (en insert + en upsert)
+        const nextSapCheckDate = new Date();
+        nextSapCheckDate.setDate(nextSapCheckDate.getDate() + 14);
+        const nextSapCheck = nextSapCheckDate.toISOString();
+        const nowIso = new Date().toISOString();
+        await supabase.from("store_product_deliveries").insert(
+          batch.map((u) => ({
             sap_article_id: u.id,
             store_id: activeStore!.id,
-            arrival_date: new Date().toISOString(),
+            arrival_date: nowIso,
             best_before_date: u.expiry_date,
             quantity: 0,
             status: "Levererad",
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          });
-          // Uppdatera masterdata om nödvändigt
-          const nextSapCheckDate = new Date();
-          nextSapCheckDate.setDate(nextSapCheckDate.getDate() + 14);
-          const nextSapCheck = nextSapCheckDate.toISOString();
-          await supabase.from("product_shelf_life").upsert(
-            {
-              store_id: activeStore!.id,
-              sap_article_id: u.id,
-              shelf_lifetime_days: u.shelf_lifetime_days,
-              sap_data_missing: false,
-              next_sap_check: nextSapCheck,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: "sap_article_id" },
-          );
-        }
+            created_at: nowIso,
+            updated_at: nowIso,
+          })),
+        );
+        await supabase.from("product_shelf_life").upsert(
+          batch.map((u) => ({
+            store_id: activeStore!.id,
+            sap_article_id: u.id,
+            shelf_lifetime_days: u.shelf_lifetime_days,
+            sap_data_missing: false,
+            next_sap_check: nextSapCheck,
+            updated_at: nowIso,
+          })),
+          { onConflict: "sap_article_id" },
+        );
       }
     } catch (e) {
       toast.error("Kunde inte spara hållbarhetsdata.");
@@ -3066,12 +3006,11 @@ function ErstatningsCheckPage() {
     try {
       // Beräkna ersättningsbelopp: använd total_price från leverans (delivery) som primär källa,
       // fallback till compensation_price_ore om den finns.
-      const totalPrice = parseSek(record.total_price);
+      const totalPrice = calculateReimbursement(record.total_price);
       const compensationPrice = record.compensation_price_ore
         ? record.compensation_price_ore / 100
         : null;
-      const amount =
-        totalPrice !== null ? totalPrice : compensationPrice !== null ? compensationPrice : 85;
+      const amount = totalPrice !== null ? totalPrice : compensationPrice;
       const { error } = await supabase.from("reclamations").insert({
         store_id: activeStore!.id,
         sap_article_id: record.sap_article_id,
@@ -3082,10 +3021,18 @@ function ErstatningsCheckPage() {
         delivery_number: (record.delivery_number as string) || null,
         amount: amount,
       });
-      if (error) throw error;
-      setReclamationStatuses((prev) =>
-        new Map(prev).set(record.sap_article_id, "Granskas av butikssupporten"),
-      );
+      if (error) {
+        // 23505 = DB-unikt index (butik + artikel + leverans) träffat — redan skickad.
+        if ((error as { code?: string }).code === "23505") {
+          toast.info("Reklamationen finns redan för denna leverans.");
+        } else {
+          throw error;
+        }
+      } else {
+        setReclamationStatuses((prev) =>
+          new Map(prev).set(record.sap_article_id, "Granskas av butikssupporten"),
+        );
+      }
       // Uppdatera reclamations-arrayen så att eligibleShelfLifeRecords återberäknas
       // och artikeln inte längre visas under "Generera ersättningsansökan".
       setReclamations((prev) => [
@@ -3147,25 +3094,38 @@ function ErstatningsCheckPage() {
       }
 
       // Hämta reklamationsdata för att kontrollera vilka artiklar som redan är reklamerade
-      const reclamationRows = await supabase
-        .from("reclamations")
-        .select("sap_article_id, status, arrival_date, delivery_number, store_id")
-        .or(`store_id.eq.${activeStore!.id},store_id.is.null`)
-        .order("created_at", { ascending: false });
-
-      const reclamations =
-        (reclamationRows.data as Array<{
-          sap_article_id: string;
-          status: string;
-          arrival_date?: string | null;
-          delivery_number?: string | null;
-        }>) || [];
+      // (paginera med range; behåll or()-filtret för butik/null)
+      const reclamations: Array<{
+        sap_article_id: string;
+        status: string;
+        arrival_date?: string | null;
+        delivery_number?: string | null;
+      }> = [];
+      {
+        let from = 0;
+        const PAGE = 1000;
+        while (true) {
+          const { data, error } = await supabase
+            .from("reclamations")
+            .select("sap_article_id, status, arrival_date, delivery_number, store_id")
+            .or(`store_id.eq.${activeStore!.id},store_id.is.null`)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, from + PAGE - 1);
+          if (error) throw error;
+          if (!data || data.length === 0) break;
+          reclamations.push(...(data as any));
+          if (data.length < PAGE) break;
+          from += PAGE;
+        }
+      }
 
       // Hämta masterdata för shelf_lifetime_days och temperature_zone
-      const { data: masterData, error: masterErr } = await supabase
-        .from("product_shelf_life")
-        .select("sap_article_id, shelf_lifetime_days, temperature_zone, sap_data_missing");
-      if (masterErr) throw masterErr;
+      const masterData = await fetchAllRows(
+        supabase,
+        "product_shelf_life",
+        "sap_article_id, shelf_lifetime_days, temperature_zone, sap_data_missing",
+      );
       const masterMap = new Map((masterData ?? []).map((m: any) => [m.sap_article_id, m]));
       const products = await fetchAllRows(
         supabaseClient,
@@ -3741,12 +3701,11 @@ function ErstatningsCheckPage() {
       const rawPrice =
         rec.amount !== null && rec.amount !== undefined
           ? rec.amount
-          : parseSek(del?.total_price) ||
-            (shelf?.compensation_price_ore ? shelf.compensation_price_ore / 100 : null) ||
-            85;
+          : (parseSek(del?.total_price) ??
+            (shelf?.compensation_price_ore ? shelf.compensation_price_ore / 100 : null));
       const price =
         rec.amount !== null && rec.amount !== undefined
-          ? rawPrice
+          ? (rawPrice ?? 0)
           : (calculateReimbursement(parseSek(del?.total_price)) ??
             calculateReimbursement(rawPrice) ??
             0);
@@ -3759,9 +3718,9 @@ function ErstatningsCheckPage() {
         brand: brandVal,
         category,
         category_code: extractVarugrupp(category, rec.sap_article_id),
-        delivery_date: arrivalDate ? new Date(arrivalDate).toISOString().split("T")[0] : "—",
-        best_before_date: expiryDate ? new Date(expiryDate).toISOString().split("T")[0] : "—",
-        quantity: del?.quantity || 1,
+        delivery_date: arrivalDate ? localDateStr(new Date(arrivalDate)) : "—",
+        best_before_date: expiryDate ? localDateStr(new Date(expiryDate)) : "—",
+        quantity: del?.quantity ?? 0,
         price,
         status: normStatus,
         rawStatus: rec.status,
@@ -3784,8 +3743,8 @@ function ErstatningsCheckPage() {
       if (assessment?.status === "Reklamation") {
         const del = deliveryMap.get(shelf.sap_article_id);
         const rawPrice =
-          del?.total_price ||
-          (shelf?.compensation_price_ore ? shelf.compensation_price_ore / 100 : 85);
+          del?.total_price ??
+          (shelf?.compensation_price_ore ? shelf.compensation_price_ore / 100 : null);
         const price = calculateReimbursement(rawPrice) ?? 0;
         items.push({
           id: `gen-${shelf.id}`,
@@ -3795,13 +3754,9 @@ function ErstatningsCheckPage() {
           brand: shelf.brand || del?.brand || "",
           category: shelf.category || del?.category || "Övrigt",
           category_code: extractVarugrupp(shelf.category, shelf.sap_article_id),
-          delivery_date: shelf.arrival_date
-            ? new Date(shelf.arrival_date).toISOString().split("T")[0]
-            : "—",
-          best_before_date: shelf.expiry_date
-            ? new Date(shelf.expiry_date).toISOString().split("T")[0]
-            : "—",
-          quantity: del?.quantity || 1,
+          delivery_date: shelf.arrival_date ? localDateStr(new Date(shelf.arrival_date)) : "—",
+          best_before_date: shelf.expiry_date ? localDateStr(new Date(shelf.expiry_date)) : "—",
+          quantity: del?.quantity ?? 0,
           price,
           status: "Väntande",
           rawStatus: "Granskas av butikssupporten",
@@ -3843,7 +3798,7 @@ function ErstatningsCheckPage() {
       if (item.delivery_date && item.delivery_date !== "—") set.add(item.delivery_date);
     }
     for (const d of deliveryStatistics) {
-      if (d.arrival_date) set.add(new Date(d.arrival_date).toISOString().split("T")[0]);
+      if (d.arrival_date) set.add(localDateStr(new Date(d.arrival_date)));
     }
     return Array.from(set).sort().reverse();
   }, [hanteringsItems, deliveryStatistics]);
@@ -3932,7 +3887,7 @@ function ErstatningsCheckPage() {
           .update({ status: dbStatus, updated_at: new Date().toISOString() })
           .eq("id", item.reclamationId);
       } else {
-        const { data } = await supabase
+        const { data, error: insertError } = await supabase
           .from("reclamations")
           .insert({
             store_id: activeStore!.id,
@@ -3940,16 +3895,23 @@ function ErstatningsCheckPage() {
             status: dbStatus,
             notes: `Hanterad via Hantera varor: ${new Date().toISOString()}`,
             arrival_date: item.delivery_date
-              ? new Date(item.delivery_date).toISOString().split("T")[0]
+              ? localDateStr(new Date(item.delivery_date))
               : null,
             best_before_date: item.best_before_date
-              ? new Date(item.best_before_date).toISOString().split("T")[0]
+              ? localDateStr(new Date(item.best_before_date))
               : null,
             delivery_number: item.delivery_number || null,
             amount: item.price || null,
           })
           .select()
           .single();
+        if (insertError) {
+          if ((insertError as { code?: string }).code === "23505") {
+            toast.info("Reklamationen finns redan för denna leverans.");
+            return;
+          }
+          throw insertError;
+        }
         if (data) item.reclamationId = data.id;
       }
 
@@ -4151,7 +4113,7 @@ function ErstatningsCheckPage() {
 
       // Create the reclamation
       const amountValue = addReclamationAmount.trim()
-        ? parseFloat(addReclamationAmount.replace(",", "."))
+        ? parseSek(addReclamationAmount)
         : parseSek(matchedDelivery?.total_price);
       const { error } = await supabase.from("reclamations").insert({
         store_id: activeStore!.id,
@@ -4165,14 +4127,20 @@ function ErstatningsCheckPage() {
         amount: amountValue,
       });
 
-      if (error) throw error;
+      if (error) {
+        if ((error as { code?: string }).code === "23505") {
+          setAddReclamationError("Reklamationen finns redan för denna artikel och leverans.");
+          return;
+        }
+        throw error;
+      }
 
       // Refresh reclamations list
-      const { data } = await supabase
-        .from("reclamations")
-        .select("*")
-        .eq("store_id", activeStore!.id);
-      if (data) setReclamations(data as Reclamation[]);
+      const data = await fetchAllRows(supabase, "reclamations", "*", {
+        column: "store_id",
+        value: activeStore!.id,
+      });
+      setReclamations(data as Reclamation[]);
 
       // Reset form and close dialog
       setAddReclamationInput("");

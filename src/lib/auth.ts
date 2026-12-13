@@ -9,7 +9,47 @@ import {
 
 const SECURE_LOGIN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/secure-login`;
 const REFRESH_SESSION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/refresh-session`;
+const PASSWORD_OPS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/password-ops`;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+
+// ─── Password operations via edge function ───────────────────────────────────
+// The verify_password/hash_password RPCs are revoked from anon (the anon key
+// is public). All password hashing/verification goes through password-ops,
+// which requires a valid app session.
+
+async function callPasswordOps<T>(body: Record<string, unknown>): Promise<T> {
+  const stored = await getStoredSession();
+  const res = await fetch(PASSWORD_OPS_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${ANON_KEY}`,
+      ...(stored?.token ? { "x-session-token": stored.token } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error ?? "Lösenordsanropet misslyckades.");
+  }
+  return data as T;
+}
+
+/** Hash a password/PIN server-side. Throws on failure. */
+export async function hashPassword(password: string, pin = false): Promise<string> {
+  const data = await callPasswordOps<{ hash: string }>({ action: "hash", password, pin });
+  if (!data.hash) throw new Error("Kunde inte generera lösenordshash.");
+  return data.hash;
+}
+
+/** Change the current user's password server-side. Throws on failure. */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await callPasswordOps<{ ok: boolean }>({
+    action: "change_password",
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+}
 
 // How long before the server-side TTL we proactively refresh (5 minutes early)
 const REFRESH_SAFETY_MARGIN_MS = 5 * 60 * 1000;

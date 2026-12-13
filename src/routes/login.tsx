@@ -4,6 +4,7 @@ import { ArrowRight, Eye, EyeOff, KeyRound, Sparkles } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";
+import { hashPassword } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 
@@ -72,11 +73,9 @@ function LoginPage() {
 
     setPwSaving(true);
     try {
-      const { data: hash, error: hashErr } = await supabase.rpc("hash_password", {
-        plain_password: newPw,
-      });
+      const hash = await hashPassword(newPw).catch(() => null);
 
-      if (hashErr || !hash) {
+      if (!hash) {
         setError("Kunde inte generera lösenordshash. Försök igen.");
         setPwSaving(false);
         return;

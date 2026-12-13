@@ -51,6 +51,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase, type AppUser, type Task } from "@/lib/supabase";
+import { hashPassword } from "@/lib/auth";
 import { generatePassword, usernameFromName } from "@/lib/text-utils";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
@@ -63,7 +64,6 @@ import {
 import { exportTextAsCSV, parseCSVLine } from "@/lib/csv";
 import { toast } from "sonner";
 import { getSpecialWeekHoliday, stockholmToUtc } from "@/lib/swedish-holidays";
-import { getYear } from "date-fns";
 import { Progress } from "@/components/ui/progress";
 
 function SchemaRoute() {
@@ -355,7 +355,7 @@ function nameToUsername(name: string): string {
 function getMinAllowedWeek() {
   const now = new Date();
   const currentWeek = getISOWeek(now);
-  const currentYear = getYear(now);
+  const currentYear = now.getFullYear();
 
   let minWeek = currentWeek - 2;
   let minYear = currentYear;
@@ -386,7 +386,7 @@ function findClosestValidWeek(
 ): { weekNumber: number; year: number } {
   const now = new Date();
   const currentWeek = getISOWeek(now);
-  const currentYear = getYear(now);
+  const currentYear = now.getFullYear();
 
   // Filtrera bort för gamla veckor
   const validWeeks = allWeeks.filter((wk) => !isWeekTooOld(wk.weekNumber, wk.year));
@@ -1697,40 +1697,8 @@ function SchemaPage() {
               `Vecka ${weekNumber} innehåller helgdag: ${holidayName}. Importerar som specialvecka.`,
             );
           }
-          // Delete existing plans for this store/week/year before inserting new
-          const { data: oldPlans } = await supabase
-            .from("delivery_plans")
-            .select("id")
-            .eq("store_id", storeId)
-            .eq("week_number", weekNumber)
-            .eq("year", year);
-          if (oldPlans && oldPlans.length > 0) {
-            const oldPlanIds = oldPlans.map((p: { id: string }) => p.id);
-            await supabase.from("delivery_entries").delete().in("plan_id", oldPlanIds);
-            await supabase.from("delivery_plans").delete().in("id", oldPlanIds);
-          }
-          const { data: plan, error: planErr } = await supabase
-            .from("delivery_plans")
-            .insert({
-              store_id: storeId,
-              week_number: weekNumber,
-              year,
-              imported_by: user.id,
-              filename: file.name,
-              is_special_week: isSpecialWeek || userLabel !== "Standard",
-              holiday_name: holidayName,
-              is_default_template: userLabel === "Standard" && !isSpecialWeek,
-              notes: userLabel !== "Standard" ? userLabel : (holidayName ?? null),
-            })
-            .select()
-            .single();
-          if (planErr || !plan) {
-            toast.error(`Fel vid sparande av leveransplan: ${planErr?.message}`);
-            continue;
-          }
-          const planId = (plan as DeliveryPlan).id;
+          // Atomisk import via RPC: delete (gamla planer) + insert plan/entries
           const rows = entries.map((e) => ({
-            plan_id: planId,
             delivery_day: e.deliveryDay,
             delivery_time: e.deliveryTime,
             order_day: e.orderDay,
@@ -1739,10 +1707,24 @@ function SchemaPage() {
             supplier: e.supplier,
             delivery_date: deliveryDateForDay(e.deliveryDay, weekStart),
           }));
-          await supabase.from("delivery_entries").insert(rows);
-          const wasOverwrite = oldPlans && oldPlans.length > 0;
+          const { data: planId, error: planErr } = await supabase.rpc("replace_delivery_plan", {
+            p_store_id: storeId,
+            p_week_number: weekNumber,
+            p_year: year,
+            p_imported_by: user.id,
+            p_filename: file.name,
+            p_is_special_week: isSpecialWeek || userLabel !== "Standard",
+            p_holiday_name: holidayName,
+            p_is_default_template: userLabel === "Standard" && !isSpecialWeek,
+            p_notes: userLabel !== "Standard" ? userLabel : (holidayName ?? null),
+            p_entries: rows,
+          });
+          if (planErr || !planId) {
+            toast.error(`Fel vid sparande av leveransplan: ${planErr?.message}`);
+            continue;
+          }
           toast.success(
-            `Leveransplan ${wasOverwrite ? "uppdaterad" : "importerad"} från ${file.name} (${rows.length} leveranser)`,
+            `Leveransplan importerad från ${file.name} (${rows.length} leveranser)`,
           );
         } catch (err) {
           toast.error(`Fel vid läsning av ${file.name}`);
@@ -1809,7 +1791,7 @@ function SchemaPage() {
         .eq("username", finalUsername)
         .maybeSingle();
       if (existing) finalUsername = `${username}_${emp.employee_nr.slice(-4)}`;
-      const { data: hash } = await supabase.rpc("hash_password", { plain_password: password });
+      const hash = await hashPassword(password).catch(() => null);
       const role = groupToRole(emp.employee_group);
       const { data: created } = await supabase
         .from("app_users")
@@ -1903,7 +1885,7 @@ function SchemaPage() {
             .eq("username", finalUsername)
             .maybeSingle();
           if (existing) finalUsername = `${username}_${me.employeeNr.slice(-4)}`;
-          const { data: hash } = await supabase.rpc("hash_password", { plain_password: password });
+          const hash = await hashPassword(password).catch(() => null);
           const role = groupToRole(me.employeeGroup);
           const { data: created, error: createErr } = await supabase
             .from("app_users")
@@ -1976,64 +1958,25 @@ function SchemaPage() {
       let lastImportData: ImportRow | null = null;
       const allWeekNums: number[] = [];
       for (const weekSchedule of parsed) {
-        // Delete existing import for this store/week/year (cascades to schedule_employees + schedule_shifts)
-        const { data: oldImports } = await supabase
-          .from("schedule_imports")
-          .select("id")
-          .eq("store_id", storeId)
-          .eq("week_number", weekSchedule.weekNumber)
-          .eq("year", weekSchedule.year);
-        if (oldImports && oldImports.length > 0) {
-          const oldIds = oldImports.map((r: { id: string }) => r.id);
-          await supabase.from("schedule_shifts").delete().in("import_id", oldIds);
-          await supabase.from("schedule_employees").delete().in("import_id", oldIds);
-          await supabase.from("schedule_imports").delete().in("id", oldIds);
-        }
-
         const resolvedWeekStart =
           weekSchedule.weekStartDate ||
           getWeekStartDate(weekSchedule.weekNumber, weekSchedule.year);
-        const { data: importData, error: importErr } = await supabase
-          .from("schedule_imports")
-          .insert({
-            store_id: storeId,
-            week_start_date: resolvedWeekStart,
-            week_number: weekSchedule.weekNumber,
-            year: weekSchedule.year,
-            imported_by: user.id,
-            filename: `vecka_${weekSchedule.weekNumber}_${weekSchedule.year}.xml`,
-            raw_employee_count: weekSchedule.employees.length,
-          })
-          .select()
-          .single();
-        if (importErr || !importData)
-          throw new Error(
-            `schedule_imports vecka ${weekSchedule.weekNumber}: ${importErr?.message ?? "Import failed"}`,
-          );
-        const importId = (importData as ImportRow).id;
-        allWeekNums.push(weekSchedule.weekNumber);
-        lastImportData = importData as ImportRow;
 
-        for (const emp of weekSchedule.employees) {
-          const { data: empData } = await supabase
-            .from("schedule_employees")
-            .insert({
-              import_id: importId,
-              employee_nr: emp.employeeNr,
-              employee_name: emp.employeeName,
-              employee_group: emp.employeeGroup,
-              employee_category: emp.employeeCategory || "",
-              employment_percent: emp.employmentPercent ?? null,
-              work_time_week: emp.workTimeWeek ?? null,
-            })
-            .select()
-            .single();
-          if (!empData) continue;
-          const empId = (empData as ScheduleEmployee).id;
+        // Bygg employees + shifts (med employee_nr som nyckel) och skicka
+        // allt i en atomisk RPC-transaktion.
+        const employeesPayload = weekSchedule.employees.map((emp) => ({
+          employee_nr: emp.employeeNr,
+          employee_name: emp.employeeName,
+          employee_group: emp.employeeGroup,
+          employee_category: emp.employeeCategory || "",
+          employment_percent: emp.employmentPercent ?? null,
+          work_time_week: emp.workTimeWeek ?? null,
+        }));
+
+        const shiftsPayload = weekSchedule.employees.flatMap((emp) => {
           const borrowedMe = matchedEmployees.find((me) => me.employeeNr === emp.employeeNr);
           const isEmpBorrowed = borrowedMe?.isBorrowed === true;
-
-          const rows = emp.days.flatMap((day) => {
+          return emp.days.flatMap((day) => {
             // If the XML day has no ScheduleDate, derive it from the week start + dayNr (1=Mon)
             const effectiveDayDate =
               day.scheduleDate || (day.dayNr >= 1 ? addDays(resolvedWeekStart, day.dayNr - 1) : "");
@@ -2050,8 +1993,7 @@ function SchemaPage() {
                   stopUtc = stockholmToUtc(`${stopDay}T${s.stopTime}`);
                 }
                 return {
-                  schedule_employee_id: empId,
-                  import_id: importId,
+                  employee_nr: emp.employeeNr,
                   day_date: effectiveDayDate,
                   start_time: s.startTime || null,
                   stop_time: s.stopTime || null,
@@ -2078,8 +2020,7 @@ function SchemaPage() {
             if (isAbsence) {
               return [
                 {
-                  schedule_employee_id: empId,
-                  import_id: importId,
+                  employee_nr: emp.employeeNr,
                   day_date: effectiveDayDate,
                   start_time: null,
                   stop_time: null,
@@ -2105,8 +2046,24 @@ function SchemaPage() {
             }
             return [];
           });
-          if (rows.length > 0) await supabase.from("schedule_shifts").insert(rows);
-        }
+        });
+
+        const { data: importId, error: importErr } = await supabase.rpc("import_schedule_week", {
+          p_store_id: storeId,
+          p_week_start_date: resolvedWeekStart,
+          p_week_number: weekSchedule.weekNumber,
+          p_year: weekSchedule.year,
+          p_imported_by: user.id,
+          p_filename: `vecka_${weekSchedule.weekNumber}_${weekSchedule.year}.xml`,
+          p_employees: employeesPayload,
+          p_shifts: shiftsPayload,
+        });
+        if (importErr || !importId)
+          throw new Error(
+            `schedule_imports vecka ${weekSchedule.weekNumber}: ${importErr?.message ?? "Import failed"}`,
+          );
+        allWeekNums.push(weekSchedule.weekNumber);
+        lastImportData = { id: importId } as ImportRow;
       }
 
       // Auto-create/update "Alla medarbetare" and "Ledning" user groups
@@ -5201,7 +5158,7 @@ function MappingRow({
         setCreateError("Användarnamnet är redan taget.");
         return;
       }
-      const { data: hash } = await supabase.rpc("hash_password", { plain_password: newPassword });
+      const hash = await hashPassword(newPassword).catch(() => null);
       const { data: created, error } = await supabase
         .from("app_users")
         .insert({

@@ -9,6 +9,7 @@ import {
   Users,
 } from "lucide-react";
 import { supabase, type AppUser } from "@/lib/supabase";
+import { localDateStr } from "@/lib/task-utils";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader, StatCard } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -110,8 +111,8 @@ function BelastningPage() {
     setLoading(true);
 
     const { start, end } = getWeekBounds();
-    const startStr = start.toISOString().slice(0, 10);
-    const endStr = end.toISOString().slice(0, 10);
+    const startStr = localDateStr(start);
+    const endStr = localDateStr(end);
 
     // Fetch all store users
     const { data: userStoreRows } = await supabase

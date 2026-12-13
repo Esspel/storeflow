@@ -33,7 +33,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
-          if (id.includes("pdfjs-dist") || id.includes("pdf-parse")) return "vendor-pdf";
           if (id.includes("react") || id.includes("react-dom")) return "vendor-react";
           if (id.includes("recharts")) return "vendor-recharts";
           if (
@@ -43,7 +42,6 @@ export default defineConfig({
           )
             return "vendor-zxing";
           if (id.includes("supabase")) return "vendor-supabase";
-          if (id.includes("date-fns")) return "vendor-date-fns";
           if (id.includes("xlsx")) return "vendor-xlsx";
           if (id.includes("lucide-react") || id.includes("lucide")) return "vendor-lucide";
           if (id.includes("jszip")) return "vendor-jszip";

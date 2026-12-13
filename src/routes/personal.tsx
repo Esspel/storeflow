@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { exportTextAsCSV } from "@/lib/csv";
+import { exportTextAsCSV, parseCSVLine } from "@/lib/csv";
 import {
   Dialog,
   DialogContent,
@@ -69,6 +69,7 @@ import {
   logAudit,
   HIERARCHY_LABELS,
 } from "@/lib/supabase";
+import { hashPassword } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { GdprExport } from "@/components/gdpr-export";
 import { ApiKeysManager } from "@/components/api-keys-manager";
@@ -186,13 +187,13 @@ function parseStoreCsv(text: string): {
   headers: string[];
   error?: string;
 } {
-  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const lines = text.replace(/^﻿/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   if (lines.length < 2)
     return { rows: [], headers: [], error: "Filen verkar tom eller saknar rubrikrad." };
 
-  // Handle semicolon or comma separated
+  // Handle semicolon or comma separated (quote-medveten parsing via csv.ts)
   const sep = lines[0].includes(";") ? ";" : ",";
-  const headers = lines[0].split(sep).map((h) => h.trim().replace(/^["']|["']$/g, ""));
+  const headers = parseCSVLine(lines[0], sep).map((h) => h.trim());
 
   // Validate required headers — accept either "Butik / Enhet" or "Namn" for the name column
   const hasName = headers.includes("Butik / Enhet") || headers.includes("Namn");
@@ -208,7 +209,7 @@ function parseStoreCsv(text: string): {
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
-    const cells = line.split(sep).map((c) => c.trim().replace(/^["']|["']$/g, ""));
+    const cells = parseCSVLine(line, sep).map((c) => c.trim());
     if (cells.length < headers.length / 2) continue; // skip too-short rows
     const row: Record<string, string> = {};
     headers.forEach((h, idx) => {
@@ -575,7 +576,7 @@ function AccountsPage() {
         continue;
       }
 
-      const { data: hash } = await supabase.rpc("hash_password", { plain_password: pw });
+      const hash = await hashPassword(pw).catch(() => null);
       const level = hierarchyLevel?.trim() || "anvandare";
       const role = hierarchyLevelToRole(level);
 
@@ -703,9 +704,7 @@ function AccountsPage() {
       setSaving(false);
       return;
     }
-    const { data: hash } = await supabase.rpc("hash_password", {
-      plain_password: newUser.password,
-    });
+    const hash = await hashPassword(newUser.password).catch(() => null);
     const derivedRole = hierarchyLevelToRole(newUser.hierarchy_level);
     const safeRole = !isUnrestricted && derivedRole === "admin" ? "employee" : derivedRole;
     const safeStoreIds = isUnrestricted
@@ -713,8 +712,7 @@ function AccountsPage() {
       : newUser.storeIds.filter((sid) => manageableStoreIds?.includes(sid));
     let pinHash: string | null = null;
     if (newUser.pin.length >= 4) {
-      const { data: ph } = await supabase.rpc("hash_password", { plain_password: newUser.pin });
-      pinHash = ph;
+      pinHash = await hashPassword(newUser.pin, true).catch(() => null);
     }
     if (newUser.barcode.trim()) {
       const { data: existingBarcode } = await supabase
@@ -836,14 +834,14 @@ function AccountsPage() {
     await syncUserStores(editUser.id, editUser.assignedStoreIds);
     await syncUserHierarchyFromStores(editUser.id, editUser.assignedStoreIds);
     if (resetPw.length >= MIN_PW_LENGTH) {
-      const { data: hash } = await supabase.rpc("hash_password", { plain_password: resetPw });
+      const hash = await hashPassword(resetPw).catch(() => null);
       await supabase
         .from("app_users")
         .update({ password_hash: hash, must_change_password: true })
         .eq("id", editUser.id);
     }
     if (editPin.length >= 4) {
-      const { data: pinHash } = await supabase.rpc("hash_password", { plain_password: editPin });
+      const pinHash = await hashPassword(editPin, true).catch(() => null);
       await supabase.from("app_users").update({ quick_pin_hash: pinHash }).eq("id", editUser.id);
     } else if (editPin === "clear") {
       await supabase.from("app_users").update({ quick_pin_hash: null }).eq("id", editUser.id);
@@ -1806,15 +1804,28 @@ function AccountsPage() {
                     className="rounded-full gap-2"
                     onClick={async () => {
                       if (!activeStore) return;
-                      const { data } = await supabase
-                        .from("tasks")
-                        .select(
-                          "id, title, category, priority, status, due_date, created_at, completed_at",
-                        )
-                        .eq("store_id", activeStore.id)
-                        .order("created_at", { ascending: false })
-                        .limit(2000);
-                      if (!data) return;
+                      // Paginera alla rader (PostgREST kapar annars tyst vid 1000)
+                      const data: Record<string, unknown>[] = [];
+                      {
+                        const PAGE = 1000;
+                        let from = 0;
+                        while (true) {
+                          const { data: page, error } = await supabase
+                            .from("tasks")
+                            .select(
+                              "id, title, category, priority, status, due_date, created_at, completed_at",
+                            )
+                            .eq("store_id", activeStore.id)
+                            .order("created_at", { ascending: false })
+                            .order("id", { ascending: true })
+                            .range(from, from + PAGE - 1);
+                          if (error) throw error;
+                          if (!page || page.length === 0) break;
+                          data.push(...(page as unknown as Record<string, unknown>[]));
+                          if (page.length < PAGE) break;
+                          from += PAGE;
+                        }
+                      }
                       const headers = [
                         "ID",
                         "Titel",
@@ -1853,13 +1864,25 @@ function AccountsPage() {
                     className="rounded-full gap-2"
                     onClick={async () => {
                       if (!activeStore) return;
-                      const { data } = await supabase
-                        .from("incidents")
-                        .select("id, title, category, priority, status, description, created_at")
-                        .eq("store_id", activeStore.id)
-                        .order("created_at", { ascending: false })
-                        .limit(2000);
-                      if (!data) return;
+                      const data: Record<string, unknown>[] = [];
+                      {
+                        const PAGE = 1000;
+                        let from = 0;
+                        while (true) {
+                          const { data: page, error } = await supabase
+                            .from("incidents")
+                            .select("id, title, category, priority, status, description, created_at")
+                            .eq("store_id", activeStore.id)
+                            .order("created_at", { ascending: false })
+                            .order("id", { ascending: true })
+                            .range(from, from + PAGE - 1);
+                          if (error) throw error;
+                          if (!page || page.length === 0) break;
+                          data.push(...(page as unknown as Record<string, unknown>[]));
+                          if (page.length < PAGE) break;
+                          from += PAGE;
+                        }
+                      }
                       const headers = [
                         "ID",
                         "Titel",
@@ -1896,15 +1919,27 @@ function AccountsPage() {
                     className="rounded-full gap-2"
                     onClick={async () => {
                       if (!activeStore) return;
-                      const { data } = await supabase
-                        .from("customer_requests")
-                        .select(
-                          "id, product_name, article_number, priority, status, staff_comment, created_at",
-                        )
-                        .eq("store_id", activeStore.id)
-                        .order("created_at", { ascending: false })
-                        .limit(2000);
-                      if (!data) return;
+                      const data: Record<string, unknown>[] = [];
+                      {
+                        const PAGE = 1000;
+                        let from = 0;
+                        while (true) {
+                          const { data: page, error } = await supabase
+                            .from("customer_requests")
+                            .select(
+                              "id, product_name, article_number, priority, status, staff_comment, created_at",
+                            )
+                            .eq("store_id", activeStore.id)
+                            .order("created_at", { ascending: false })
+                            .order("id", { ascending: true })
+                            .range(from, from + PAGE - 1);
+                          if (error) throw error;
+                          if (!page || page.length === 0) break;
+                          data.push(...(page as unknown as Record<string, unknown>[]));
+                          if (page.length < PAGE) break;
+                          from += PAGE;
+                        }
+                      }
                       const headers = [
                         "ID",
                         "Produkt",
@@ -2141,13 +2176,11 @@ function AccountsPage() {
                   setSaving(true);
                   setError("");
                   try {
-                    for (const userId of bulkEditSelectedUsers) {
-                      const { error: updateError } = await supabase
-                        .from("app_users")
-                        .update({ hidden_pages: bulkEditHiddenPages })
-                        .eq("id", userId);
-                      if (updateError) throw updateError;
-                    }
+                    const { error: updateError } = await supabase
+                      .from("app_users")
+                      .update({ hidden_pages: bulkEditHiddenPages })
+                      .in("id", [...bulkEditSelectedUsers]);
+                    if (updateError) throw updateError;
                     logAudit(
                       currentUser?.id ?? null,
                       "bulk_hidden_pages_update",

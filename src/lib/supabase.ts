@@ -1,7 +1,14 @@
 import { createClient } from "@supabase/supabase-js";
+import { localDateStr } from "@/lib/task-utils";
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error(
+    "Supabase-miljövariabler saknas: sätt VITE_SUPABASE_URL och VITE_SUPABASE_ANON_KEY i .env (se .env.example).",
+  );
+}
 
 // Mutable session token used to stamp every PostgREST request header
 let _sessionToken: string | null = null;
@@ -421,26 +428,6 @@ export function logAudit(
     .then(() => {});
 }
 
-// Offline queue integration
-import { enqueue } from "@/lib/offline-queue";
-
-export async function mutateWithQueue<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    const isNetwork = /failed to fetch|network|timeout/i.test(String(err));
-    if (isNetwork && typeof navigator !== "undefined" && !navigator.onLine) {
-      enqueue({
-        fn: fn.name || "anonymous",
-        args: {},
-        timestamp: Date.now(),
-        retryCount: 0,
-      });
-      throw new Error("offline-queued", { cause: err });
-    }
-    throw err;
-  }
-}
 
 export function errorToSwedish(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
@@ -1105,7 +1092,7 @@ export async function getKundrundaAssignmentsThisWeek(
   const diffToMonday = (day === 0 ? -6 : 1) - day;
   const monday = new Date(now);
   monday.setDate(now.getDate() + diffToMonday);
-  const weekStart = monday.toISOString().slice(0, 10);
+  const weekStart = localDateStr(monday);
   let q = supabase
     .from("kundrunda_assignments")
     .select("*")

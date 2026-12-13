@@ -58,10 +58,14 @@ export function checkExtensionInstalled(): Promise<boolean> {
       return resolve(false);
     }
 
+    // Timeout så vi aldrig hänger för evigt om extensionen inte svarar
+    const timer = setTimeout(() => resolve(false), 5000);
+
     chrome.runtime.sendMessage(
       EXTENSION_ID,
       { type: "PING" } as SapProxyMessage,
       (response: unknown) => {
+        clearTimeout(timer);
         const resp = response as SapProxyResponse | undefined;
         if (chrome.runtime?.lastError) {
           // Extension svarade inte eller gav ett fel
@@ -92,6 +96,12 @@ export function fetchViaProxy(
       return reject(new Error("Chrome Extension är inte installerat eller tillgängligt."));
     }
 
+    // Timeout: extensionen kan servera långsamma SAP-anrop, men aldrig
+    // hänga för evigt utan svar.
+    const timer = setTimeout(() => {
+      reject(new Error("Timeout: inget svar från extensionen inom 30 sekunder."));
+    }, 30000);
+
     chrome.runtime.sendMessage(
       EXTENSION_ID,
       {
@@ -101,6 +111,7 @@ export function fetchViaProxy(
         headers: headers,
       } as SapProxyMessage,
       (response: unknown) => {
+        clearTimeout(timer);
         const resp = response as SapProxyResponse | undefined;
         if (chrome.runtime?.lastError) {
           const rawMsg = chrome.runtime.lastError.message;

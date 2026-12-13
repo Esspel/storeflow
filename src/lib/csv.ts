@@ -90,11 +90,62 @@ export function parseCSVLine(text: string, delimiter = ";"): string[] {
   return cols;
 }
 
-/** Parserar hela CSV-texten till rader (tar bort BOM, hanterar \r\n, hoppar över tomma och `#`-rader). */
+/** Parserar hela CSV-texten till rader (tar bort BOM, hoppar över tomma och `#`-rader).
+ * En teckenvis genomgång så att radbrytningar inne i citerade fält
+ * ("...") inte splittar raden (tidigare split före parsing). */
 export function parseCSV(text: string, delimiter = ";"): string[][] {
-  return text
-    .replace(/^\ufeff/, "")
-    .split(/\r?\n/)
-    .filter((l) => l.trim() && !l.trim().startsWith("#"))
-    .map((l) => parseCSVLine(l, delimiter));
+  const src = text.replace(/^﻿/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = "";
+  let inQuote = false;
+  let fieldStarted = false;
+  let rowHasContent = false;
+
+  const pushField = () => {
+    row.push(cur);
+    cur = "";
+    fieldStarted = false;
+  };
+  const pushRow = () => {
+    pushField();
+    const isEmpty = row.length === 1 && row[0].trim() === "";
+    const isComment = (row[0]?.trim().startsWith("#") ?? false) && row.length === 1;
+    if (!isEmpty && !isComment) rows.push(row);
+    row = [];
+    rowHasContent = false;
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '"' && !fieldStarted && !inQuote) {
+      inQuote = true;
+      fieldStarted = true;
+      rowHasContent = true;
+    } else if (ch === '"' && inQuote && src[i + 1] === '"') {
+      cur += '"';
+      i++;
+      rowHasContent = true;
+    } else if (ch === '"' && inQuote) {
+      inQuote = false;
+      fieldStarted = true;
+      rowHasContent = true;
+    } else if (ch === delimiter && !inQuote) {
+      pushField();
+      rowHasContent = true;
+    } else if ((ch === "\n" || ch === "\r") && !inQuote) {
+      if (ch === "\r" && src[i + 1] === "\n") i++;
+      if (rowHasContent || row.length > 0 || cur !== "") pushRow();
+      else {
+        cur = "";
+        fieldStarted = false;
+      }
+    } else {
+      cur += ch;
+      fieldStarted = true;
+      rowHasContent = true;
+    }
+  }
+  if (rowHasContent || row.length > 0 || cur !== "") pushRow();
+  return rows;
 }

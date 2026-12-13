@@ -1283,13 +1283,13 @@ function MallarPage() {
     };
     const target = dayMap[dayName];
     const now = getSimulatedDate();
-    if (target === undefined) return now.toISOString().slice(0, 10);
+    if (target === undefined) return localDateStr(now);
     const todayDay = now.getDay();
     let diff = target - todayDay;
     if (diff < 0) diff += 7;
     const result = new Date(now);
     result.setDate(now.getDate() + diff);
-    return result.toISOString().slice(0, 10);
+    return localDateStr(result);
   }
 
   // Calculate the next due date for a recurring template from today — never returns a past date
@@ -1353,7 +1353,7 @@ function MallarPage() {
       const [h, m] = timeStr.split(":").map(Number);
       base.setHours(isNaN(h) ? 8 : h, isNaN(m) ? 0 : m, 0, 0);
     }
-    return { iso: base.toISOString().slice(0, 10), time: timeStr };
+    return { iso: localDateStr(base), time: timeStr };
   }
 
   async function openBulkCreate(overrideTemplateIds?: string[]) {
@@ -1428,10 +1428,10 @@ function MallarPage() {
     if (storeIdForSchedule) {
       try {
         const today = new Date();
-        const dateFrom = today.toISOString().slice(0, 10);
-        const dateTo = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90)
-          .toISOString()
-          .slice(0, 10);
+        const dateFrom = localDateStr(today);
+        const dateTo = localDateStr(
+          new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90),
+        );
 
         const { data: allImports } = await supabase
           .from("schedule_imports")
@@ -1440,26 +1440,51 @@ function MallarPage() {
         const importIds = (allImports ?? []).map((i) => i.id);
 
         if (importIds.length > 0) {
-          const [{ data: emps }, { data: shifts }, { data: mappings }] = await Promise.all([
-            supabase
-              .from("schedule_employees")
-              .select("id, employee_nr")
-              .in("import_id", importIds)
-              .limit(2000),
-            supabase
-              .from("schedule_shifts")
-              .select("schedule_employee_id, day_date, start_time, stop_time")
-              .in("import_id", importIds)
-              .eq("is_absence_day", false)
-              .not("start_time", "is", null)
-              .gt("gross_minutes", 0)
-              .gte("day_date", dateFrom)
-              .lte("day_date", dateTo)
-              .limit(5000),
+          // Paginera schedule-data i stället för limit(2000)/limit(5000) —
+          // en butik med många importer kan passera båda gränserna.
+          const fetchPaged = async <T,>(
+            build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+          ): Promise<T[]> => {
+            const out: T[] = [];
+            const PAGE = 1000;
+            let from = 0;
+            while (true) {
+              const { data, error } = await build(from, from + PAGE - 1);
+              if (error) throw error;
+              if (!data || data.length === 0) break;
+              out.push(...data);
+              if (data.length < PAGE) break;
+              from += PAGE;
+            }
+            return out;
+          };
+          const [emps, shifts, mappings] = await Promise.all([
+            fetchPaged<any>((from, to) =>
+              supabase
+                .from("schedule_employees")
+                .select("id, employee_nr")
+                .in("import_id", importIds)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            fetchPaged<any>((from, to) =>
+              supabase
+                .from("schedule_shifts")
+                .select("schedule_employee_id, day_date, start_time, stop_time")
+                .in("import_id", importIds)
+                .eq("is_absence_day", false)
+                .not("start_time", "is", null)
+                .gt("gross_minutes", 0)
+                .gte("day_date", dateFrom)
+                .lte("day_date", dateTo)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
             supabase
               .from("employee_mappings")
               .select("employee_nr, app_user_id")
-              .eq("store_id", storeIdForSchedule),
+              .eq("store_id", storeIdForSchedule)
+              .then((r) => r.data ?? []),
           ]);
 
           const nrToUserId = new Map<string, string>();
@@ -1531,13 +1556,28 @@ function MallarPage() {
     const skippedDueToDependency: string[] = [];
     try {
       // Pre-fetch existing tasks to resolve depends_on_template_title
-      const { data: existingTasks } = await supabase
-        .from("tasks")
-        .select("id, title, status")
-        .eq("store_id", storeId ?? "")
-        .neq("status", "done")
-        .limit(500);
-      const existingTaskList = existingTasks ?? [];
+      // (paginera — tidigare limit(500) kunde missa beroendet och skapa
+      // uppgifter i fel ordning)
+      const existingTaskList: { id: string; title: string; status: string }[] = [];
+      {
+        let from = 0;
+        const PAGE = 1000;
+        while (true) {
+          const { data, error } = await supabase
+            .from("tasks")
+            .select("id, title, status")
+            .eq("store_id", storeId ?? "")
+            .neq("status", "done")
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, from + PAGE - 1);
+          if (error) throw error;
+          if (!data || data.length === 0) break;
+          existingTaskList.push(...data);
+          if (data.length < PAGE) break;
+          from += PAGE;
+        }
+      }
 
       // Track tasks created in this batch: title (lowercase) → task id
       const createdInBatch = new Map<string, string>();
@@ -1613,7 +1653,7 @@ function MallarPage() {
               (delivery as { delivery_day?: string } | undefined)?.delivery_day ?? "";
             const dueDateStr = deliveryDay
               ? nextWeekdayDate(deliveryDay)
-              : getSimulatedDate().toISOString().slice(0, 10);
+              : localDateStr(getSimulatedDate());
 
             // Build the exact title we will insert — use for precise dedup
             const taskTitle = delivery
@@ -1634,7 +1674,7 @@ function MallarPage() {
 
             createdThisBatch.add(batchKey);
 
-            const { data: task } = await supabase
+            const { data: task, error: insertError } = await supabase
               .from("tasks")
               .insert({
                 title: taskTitle,
@@ -1667,7 +1707,8 @@ function MallarPage() {
               })
               .select("id")
               .maybeSingle();
-            if (!task?.id) continue;
+            // 23505 = tasks_delivery_entry_due_unique träffat — uppgiften finns redan.
+            if (insertError || !task?.id) continue;
             if (validQuestions.length > 0) {
               await supabase.from("task_questions").insert(
                 validQuestions.map((q, i) => ({
@@ -2199,7 +2240,7 @@ function MallarPage() {
       "Kritisk (ja/nej)",
       "Leveransföretag",
     ];
-    const today = getSimulatedDate().toISOString().slice(0, 10);
+    const today = localDateStr(getSimulatedDate());
     const exampleA = [
       "Daglig öppningskontroll",
       "Drift",

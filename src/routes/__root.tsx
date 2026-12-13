@@ -14,6 +14,7 @@ import { AppShell } from "@/components/app-shell";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { FirstTimeSetup } from "@/components/first-time-setup";
 import { BarcodeProvider } from "@/lib/barcode-context";
+import { Toaster } from "@/components/ui/sonner";
 import { initializeFonts } from "@/lib/fonts";
 import appCss from "../styles.css?url";
 
@@ -246,6 +247,7 @@ function RootComponent() {
       <AuthProvider>
         <BarcodeProvider>
           <AppLayout />
+          <Toaster />
         </BarcodeProvider>
       </AuthProvider>
     </QueryClientProvider>

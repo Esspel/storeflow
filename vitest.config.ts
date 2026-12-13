@@ -40,5 +40,6 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: [],
+    exclude: ["**/.claude/**", "**/node_modules/**", "**/dist/**"],
   },
 });

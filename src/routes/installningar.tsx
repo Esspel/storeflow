@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase, logAudit, HIERARCHY_LABELS, errorToSwedish } from "@/lib/supabase";
-import { getQueueLength as getOfflineQueueLength } from "@/lib/offline-queue";
+import { hashPassword, changePassword as changePasswordOp } from "@/lib/auth";
 import { getRecentErrors, initErrorCapture } from "@/lib/error-capture";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
@@ -99,7 +99,7 @@ function SettingsPage() {
   const savePin = async () => {
     if (!user || confirmPin.length !== 4 || confirmPin !== newPin) return;
     setPinSaving(true);
-    const { data: hash } = await supabase.rpc("hash_password", { plain_password: confirmPin });
+    const hash = await hashPassword(confirmPin, true).catch(() => null);
     await supabase.from("app_users").update({ quick_pin_hash: hash }).eq("id", user.id);
     logAudit(user.id, "user.set_quick_pin", "app_users", user.id, {});
     setPinSaving(false);
@@ -293,25 +293,13 @@ function SettingsPage() {
 
     setPwSaving(true);
 
-    const { data: userData } = await supabase
-      .from("app_users")
-      .select("password_hash")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    const { data: verified } = await supabase.rpc("verify_password", {
-      plain_password: currentPw,
-      hashed_password: userData?.password_hash ?? "",
-    });
-
-    if (!verified) {
-      setPwError("Nuvarande lösenord är felaktigt.");
+    try {
+      await changePasswordOp(currentPw, newPw);
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "Nuvarande lösenord är felaktigt.");
       setPwSaving(false);
       return;
     }
-
-    const { data: hash } = await supabase.rpc("hash_password", { plain_password: newPw });
-    await supabase.from("app_users").update({ password_hash: hash }).eq("id", user.id);
     logAudit(user.id, "user.password_change", "app_users", user.id, {});
 
     setPwSaving(false);
@@ -724,7 +712,33 @@ function SettingsPage() {
               className="rounded-full gap-2"
               onClick={async () => {
                 if (!user) return;
-                const [profileRes, tasksRes, incidentsRes] = await Promise.all([
+                // Paginera allt — annars kapas GDPR-exporten tyst vid 500 rader.
+                const fetchAll = async (
+                  table: string,
+                  cols: string,
+                  apply: (q: any) => any,
+                ): Promise<Record<string, unknown>[]> => {
+                  const rows: Record<string, unknown>[] = [];
+                  const PAGE = 1000;
+                  let from = 0;
+                  while (true) {
+                    let q = supabase
+                      .from(table)
+                      .select(cols)
+                      .order("created_at", { ascending: false })
+                      .order("id", { ascending: true })
+                      .range(from, from + PAGE - 1);
+                    q = apply(q);
+                    const { data: page, error } = await q;
+                    if (error) throw error;
+                    if (!page || page.length === 0) break;
+                    rows.push(...(page as unknown as Record<string, unknown>[]));
+                    if (page.length < PAGE) break;
+                    from += PAGE;
+                  }
+                  return rows;
+                };
+                const [profileRes, tasks, incidents] = await Promise.all([
                   supabase
                     .from("app_users")
                     .select(
@@ -732,26 +746,20 @@ function SettingsPage() {
                     )
                     .eq("id", user.id)
                     .maybeSingle(),
-                  supabase
-                    .from("tasks")
-                    .select(
-                      "id, title, category, priority, status, due_date, created_at, completed_at",
-                    )
-                    .or(`created_by.eq.${user.id}`)
-                    .order("created_at", { ascending: false })
-                    .limit(500),
-                  supabase
-                    .from("incidents")
-                    .select("id, title, category, priority, status, created_at")
-                    .eq("reported_by", user.id)
-                    .order("created_at", { ascending: false })
-                    .limit(500),
+                  fetchAll(
+                    "tasks",
+                    "id, title, category, priority, status, due_date, created_at, completed_at",
+                    (q) => q.or(`created_by.eq.${user.id}`),
+                  ),
+                  fetchAll("incidents", "id, title, category, priority, status, created_at", (q) =>
+                    q.eq("reported_by", user.id),
+                  ),
                 ]);
                 const data = {
                   exported_at: new Date().toISOString(),
                   profile: profileRes.data,
-                  tasks: tasksRes.data ?? [],
-                  incidents: incidentsRes.data ?? [],
+                  tasks,
+                  incidents,
                 };
                 const blob = new Blob([JSON.stringify(data, null, 2)], {
                   type: "application/json;charset=utf-8",
@@ -871,7 +879,6 @@ function SettingsPage() {
                     `User-Agent: ${navigator.userAgent}`,
                     `App-version: ${APP_VERSION}`,
                     `Senaste fel: ${getRecentErrors().slice(-1)[0] ?? "ingen"}`,
-                    `Offline-kö: ${getOfflineQueueLength()}`,
                   ].join("\n");
                   navigator.clipboard
                     .writeText(info)

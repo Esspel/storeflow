@@ -82,7 +82,7 @@ export const SAPUI5_EXPORT_COLUMN_MAP = {
  */
 function normalizeDate(dateStr: string | number | Date | null | undefined): string | null {
   if (dateStr == null || dateStr === "") return null;
-  // XLSX returns Date objects or Excel serial numbers (e.g. 46259 = 2026-08-26).
+  // XLSX returns Date objects or Excel serial numbers (e.g. 46260 = 2026-08-26).
   // excelSerialToIsoDate handles all three cases.
   return excelSerialToIsoDate(dateStr);
 }
@@ -103,7 +103,11 @@ function safeParseInt(value: string | number | null | undefined): number | null 
 
 function safeParseFloat(value: string | null | undefined): number | null {
   if (!value || value.trim() === "") return null;
-  const trimmed = value.trim();
+  let trimmed = value.trim().replace(/\s/g, "");
+  // Svenskt format "1.234,56": tusentalsprickar bort, komma -> punkt.
+  if (trimmed.includes(",")) {
+    trimmed = trimmed.replace(/\./g, "").replace(",", ".");
+  }
   const num = parseFloat(trimmed);
   if (isNaN(num)) return null;
   return num;
@@ -329,25 +333,38 @@ export async function matchDeliveryNoteToProducts(
   storeId: string,
   rows: DeliveryNoteRow[],
 ): Promise<ProductMatchResult[]> {
-  // Hämta existerande produkter för butiken
-  const { data: storeProducts, error } = await supabase
-    .from("products")
-    .select("id, sap_article_id, ean, bnr, name")
-    .eq("store_id", storeId)
-    .limit(5000);
-
-  if (error) throw error;
+  // Hämta existerande produkter för butiken (paginera — PostgREST capsannar
+  // vid 1000 rader som svar, och en butik kan ha >5000 artiklar)
+  const storeProducts: Record<string, unknown>[] = [];
+  {
+    const PAGE = 1000;
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, sap_article_id, ean, bnr, name")
+        .eq("store_id", storeId)
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      storeProducts.push(...(data as unknown as Record<string, unknown>[]));
+      if (data.length < PAGE) break;
+      from += PAGE;
+    }
+  }
 
   // Bygg Maps för O(1)-lookup istället för Array.find() per rad (O(n²)).
   // Matchning: primärt på sap_article_id, fallback på bnr.
   const bySapId = new Map<string, ProductMatchResult["product"]>();
   const byBnr = new Map<string, ProductMatchResult["product"]>();
   for (const p of storeProducts ?? []) {
-    if (p.sap_article_id && !bySapId.has(p.sap_article_id)) {
-      bySapId.set(p.sap_article_id, p);
+    const prod = p as unknown as ProductMatchResult["product"] & { sap_article_id: string; bnr: string | null };
+    if (prod.sap_article_id && !bySapId.has(prod.sap_article_id)) {
+      bySapId.set(prod.sap_article_id, prod);
     }
-    if (p.bnr && !byBnr.has(p.bnr)) {
-      byBnr.set(p.bnr, p);
+    if (prod.bnr && !byBnr.has(prod.bnr)) {
+      byBnr.set(prod.bnr, prod);
     }
   }
 
