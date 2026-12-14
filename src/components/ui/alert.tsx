@@ -4,13 +4,14 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-coop-gray-900 [&>svg~*]:pl-7",
+  "relative w-full rounded-[var(--cds-border-radius-lg)] border px-4 py-3 text-sm text-[var(--cds-semantic-color-text-primary)] [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg~*]:pl-7",
   {
     variants: {
       variant: {
-        default: "bg-background text-coop-gray-900",
+        default:
+          "border-[var(--cds-semantic-color-stroke-feedback-neutral)] bg-[var(--cds-semantic-color-background-canvas)]",
         destructive:
-          "border-destructive/50 text-destructive dark:border-destructive [&>svg]:text-destructive",
+          "border-[var(--cds-semantic-color-stroke-feedback-critical)] bg-[var(--cds-semantic-color-background-feedback-critical)] text-[var(--cds-semantic-color-text-feedback-on-critical)] [&>svg]:text-[var(--cds-semantic-color-text-feedback-on-critical)]",
       },
     },
     defaultVariants: {
