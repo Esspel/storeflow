@@ -9,9 +9,9 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default:
-          "border-transparent bg-[var(--cds-semantic-color-background-brand-primary)] text-[var(--cds-semantic-color-text-brand-on-primary)] shadow hover:bg-[var(--cds-semantic-color-background-brand-primary)]",
+          "border-transparent bg-[var(--cds-semantic-color-background-brand-primary)] text-[var(--cds-semantic-color-text-brand-on-primary)] shadow",
         secondary:
-          "border-[var(--cds-semantic-color-stroke-strong)] bg-[var(--cds-semantic-color-background-subtle)] text-[var(--cds-semantic-color-text-secondary)] hover:bg-[var(--cds-semantic-color-background-subtle)]",
+          "border-[var(--cds-semantic-color-stroke-strong)] bg-[var(--cds-semantic-color-background-subtle)] text-[var(--cds-semantic-color-text-secondary)]",
         destructive:
           "border-transparent bg-[var(--cds-semantic-color-interactive-destructive-background)] text-[var(--cds-semantic-color-interactive-destructive-text)] shadow hover:shadow-[inset_0_0_0_999px_rgb(0_0_0/0.1)]",
         outline:

@@ -1576,7 +1576,7 @@ function KundrundaPage() {
                     size="sm"
                     className={cn(
                       "rounded-full text-xs shrink-0",
-                      isAllDone ? "bg-success text-success-foreground hover:bg-success/90" : "",
+                      isAllDone ? "bg-success text-white hover:bg-success/90" : "",
                     )}
                     onClick={() => completeSession(false)}
                   >

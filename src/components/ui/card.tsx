@@ -28,7 +28,7 @@ const CardTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTML
     <h3
       ref={ref}
       className={cn(
-        "text-[var(--cds-semantic-typography-header-font-size-md)] font-[var(--cds-semantic-typography-header-font-weight-bold)] leading-[var(--cds-semantic-typography-header-line-height-md)] tracking-[var(--cds-semantic-typography-header-letter-spacing)]",
+        "text-[length:var(--cds-semantic-typography-header-font-size-md)] font-[var(--cds-semantic-typography-header-font-weight-bold)] leading-[var(--cds-semantic-typography-header-line-height-md)] tracking-[var(--cds-semantic-typography-header-letter-spacing)]",
         className,
       )}
       {...props}
