@@ -54,8 +54,9 @@ export function initializeFonts(): void {
     },
   ];
 
-  // Lokala typsnitt i public/fonts/ först (fungerar utan Supabase storage)
-  let css = `@font-face {
+  let css = "";
+  // Lokala typsnitt i public/fonts/ — appendas sist så de vinner i cascade
+  const localCss = `@font-face {
     font-family: 'Coop Sans Variable';
     src: url('/fonts/CoopSansVariableVF.ttf') format('truetype-variations');
     font-weight: 100 900;
@@ -166,6 +167,8 @@ export function initializeFonts(): void {
     font-style: normal;
     font-display: block;
   }`;
+
+  css += localCss;
 
   const styleEl = document.createElement("style");
   styleEl.type = "text/css";
