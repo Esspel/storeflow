@@ -54,7 +54,63 @@ export function initializeFonts(): void {
     },
   ];
 
-  let css = "";
+  // Lokala typsnitt i public/fonts/ först (fungerar utan Supabase storage)
+  let css = `@font-face {
+    font-family: 'Coop Sans Variable';
+    src: url('/fonts/CoopSansVariableVF.ttf') format('truetype-variations');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Sans';
+    src: url('/fonts/CoopSans-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Sans';
+    src: url('/fonts/CoopSans-Medium.woff2') format('woff2');
+    font-weight: 500;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Sans';
+    src: url('/fonts/CoopSans-Bold.woff') format('woff');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Sans';
+    src: url('/fonts/CoopSans-Black.woff2') format('woff2');
+    font-weight: 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Sans Price';
+    src: url('/fonts/CoopSansPrice-Black.woff2') format('woff2');
+    font-weight: 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Marker';
+    src: url('/fonts/CoopMarker-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: 'Coop Marker';
+    src: url('/fonts/CoopMarker-Bold.woff') format('woff');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }`;
 
   // Coop Sans med alla vikter
   css += `@font-face {
