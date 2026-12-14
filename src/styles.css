@@ -219,12 +219,12 @@ input, select, textarea {
   --destructive: var(--cds-semantic-color-interactive-destructive-background);
   --destructive-foreground: var(--cds-semantic-color-interactive-destructive-text);
 
-  /* --success/info pekar på strong-text (läsbar som text); ljusa feedback-bakgrunder ligger i --success-soft/--info-soft */
+  /* --success/info/warning pekar på strong-text (läsbar som text); ljusa feedback-bakgrunder ligger i --success-soft/--warning-soft/--info-soft */
   --success: var(--cds-semantic-color-text-expressive-5-strong);
   --success-foreground: var(--cds-semantic-color-text-feedback-on-success);
   --success-soft: var(--cds-semantic-color-background-feedback-success);
 
-  --warning: var(--cds-semantic-color-background-feedback-warning);
+  --warning: var(--cds-semantic-color-text-expressive-2-strong);
   --warning-foreground: var(--cds-semantic-color-text-feedback-on-warning);
   --warning-soft: var(--cds-semantic-color-background-feedback-warning);
 
@@ -267,10 +267,10 @@ input, select, textarea {
   --color-accent-foreground: var(--cds-semantic-color-text-primary);
   --color-destructive: var(--cds-semantic-color-interactive-destructive-background);
   --color-destructive-foreground: var(--cds-semantic-color-interactive-destructive-text);
-  /* strong-text så text-success är läsbar på ljus bakgrund */
+  /* strong-text så text-success/warning är läsbar på ljus bakgrund */
   --color-success: var(--cds-semantic-color-text-expressive-5-strong);
   --color-success-foreground: var(--cds-semantic-color-text-feedback-on-success);
-  --color-warning: var(--cds-semantic-color-background-feedback-warning);
+  --color-warning: var(--cds-semantic-color-text-expressive-2-strong);
   --color-warning-foreground: var(--cds-semantic-color-text-feedback-on-warning);
   --color-info: var(--cds-semantic-color-text-expressive-4-strong);
   --color-info-foreground: var(--cds-semantic-color-text-expressive-4-on-subtle);
@@ -286,7 +286,6 @@ input, select, textarea {
   --radius-lg: var(--cds-border-radius-lg);
   --radius-md: var(--cds-border-radius-md);
   --radius-sm: var(--cds-border-radius-sm);
-  --radius-xl: var(--cds-border-radius-xlg);
 }
 
 /* ── GLOBALT TYPSnitt — Coop Sans är ENDAST typsnitt ─── */

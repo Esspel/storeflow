@@ -19,7 +19,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-[var(--touch-target-height)] min-h-[var(--touch-target-height)] w-full items-center justify-between whitespace-nowrap rounded-[var(--cds-border-radius-xsm)] border border-[var(--cds-semantic-color-interactive-control-stroke)] bg-[var(--cds-semantic-color-interactive-control-background)] px-3 py-2 text-sm text-[var(--cds-semantic-color-interactive-control-text)] shadow-sm ring-offset-background cursor-pointer data-[placeholder]:text-[var(--cds-semantic-color-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--cds-semantic-color-stroke-highlight)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+      "flex h-[var(--touch-target-height)] min-h-[var(--touch-target-height)] w-full items-center justify-between whitespace-nowrap rounded-[var(--cds-border-radius-xsm)] border border-[var(--cds-semantic-color-interactive-control-stroke)] bg-[var(--cds-semantic-color-interactive-control-background)] px-3 py-2 text-sm text-[var(--cds-semantic-color-interactive-control-text)] shadow-sm ring-offset-background cursor-pointer data-[placeholder]:text-[var(--cds-semantic-color-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--cds-semantic-color-stroke-highlight)] disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
       className,
     )}
     {...props}
