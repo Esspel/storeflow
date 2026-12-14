@@ -26,13 +26,17 @@ export const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
         className={cn("w-full", className)}
         {...props}
       >
-        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div className="h-2 w-full overflow-hidden rounded-[var(--cds-border-radius-full)] bg-[var(--cds-semantic-color-background-subtle)]">
           <div
-            className="h-full rounded-full bg-primary transition-all duration-300"
+            className="h-full rounded-[var(--cds-border-radius-full)] bg-[var(--cds-semantic-color-background-brand-primary)] transition-all duration-300"
             style={{ width: `${pct}%` }}
           />
         </div>
-        {label && <span className="mt-1 text-xs text-coop-gray-900">{label}</span>}
+        {label && (
+          <span className="mt-1 text-xs text-[var(--cds-semantic-color-text-secondary)]">
+            {label}
+          </span>
+        )}
       </div>
     );
   },

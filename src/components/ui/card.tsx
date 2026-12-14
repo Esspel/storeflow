@@ -7,7 +7,7 @@ const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElemen
     <div
       ref={ref}
       className={cn(
-        "rounded-xl border bg-coop-gray-100 text-card-foreground shadow-sm transition-shadow",
+        "rounded-[var(--cds-border-radius-md)] border border-[var(--cds-semantic-color-stroke-subtle)] bg-[var(--cds-semantic-color-background-elevated)] text-[var(--cds-semantic-color-text-primary)] shadow-sm transition-shadow",
         className,
       )}
       {...props}
@@ -27,7 +27,10 @@ const CardTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTML
   ({ className, ...props }, ref) => (
     <h3
       ref={ref}
-      className={cn("text-lg font-semibold leading-none tracking-tight", className)}
+      className={cn(
+        "text-[var(--cds-semantic-typography-header-font-size-md)] font-[var(--cds-semantic-typography-header-font-weight-bold)] leading-[var(--cds-semantic-typography-header-line-height-md)] tracking-[var(--cds-semantic-typography-header-letter-spacing)]",
+        className,
+      )}
       {...props}
     />
   ),
@@ -38,7 +41,14 @@ const CardDescription = React.forwardRef<
   HTMLParagraphElement,
   React.HTMLAttributes<HTMLParagraphElement>
 >(({ className, ...props }, ref) => (
-  <p ref={ref} className={cn("text-sm text-coop-gray-900 leading-relaxed", className)} {...props} />
+  <p
+    ref={ref}
+    className={cn(
+      "text-sm leading-[var(--cds-semantic-typography-body-line-height-sm)] text-[var(--cds-semantic-color-text-secondary)]",
+      className,
+    )}
+    {...props}
+  />
 ));
 CardDescription.displayName = "CardDescription";
 

@@ -219,7 +219,8 @@ input, select, textarea {
   --destructive: var(--cds-semantic-color-interactive-destructive-background);
   --destructive-foreground: var(--cds-semantic-color-interactive-destructive-text);
 
-  --success: var(--cds-semantic-color-background-feedback-success);
+  /* --success/info pekar på strong-text (läsbar som text); ljusa feedback-bakgrunder ligger i --success-soft/--info-soft */
+  --success: var(--cds-semantic-color-text-expressive-5-strong);
   --success-foreground: var(--cds-semantic-color-text-feedback-on-success);
   --success-soft: var(--cds-semantic-color-background-feedback-success);
 
@@ -227,7 +228,7 @@ input, select, textarea {
   --warning-foreground: var(--cds-semantic-color-text-feedback-on-warning);
   --warning-soft: var(--cds-semantic-color-background-feedback-warning);
 
-  --info: var(--cds-semantic-color-background-expressive-4-subtle);
+  --info: var(--cds-semantic-color-text-expressive-4-strong);
   --info-foreground: var(--cds-semantic-color-text-expressive-4-on-subtle);
   --info-soft: var(--cds-semantic-color-background-expressive-4-subtle);
 
@@ -266,11 +267,12 @@ input, select, textarea {
   --color-accent-foreground: var(--cds-semantic-color-text-primary);
   --color-destructive: var(--cds-semantic-color-interactive-destructive-background);
   --color-destructive-foreground: var(--cds-semantic-color-interactive-destructive-text);
-  --color-success: var(--cds-semantic-color-background-feedback-success);
+  /* strong-text så text-success är läsbar på ljus bakgrund */
+  --color-success: var(--cds-semantic-color-text-expressive-5-strong);
   --color-success-foreground: var(--cds-semantic-color-text-feedback-on-success);
   --color-warning: var(--cds-semantic-color-background-feedback-warning);
   --color-warning-foreground: var(--cds-semantic-color-text-feedback-on-warning);
-  --color-info: var(--cds-semantic-color-background-expressive-4-subtle);
+  --color-info: var(--cds-semantic-color-text-expressive-4-strong);
   --color-info-foreground: var(--cds-semantic-color-text-expressive-4-on-subtle);
   --color-border: var(--cds-semantic-color-stroke-subtle);
   --color-input: var(--cds-semantic-color-interactive-control-stroke);
