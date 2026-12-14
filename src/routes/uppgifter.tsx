@@ -36,7 +36,7 @@ import {
   ShieldCheck,
   QrCode,
   Box,
-} from "lucide-react";
+} from "@/components/icons";
 import { toast } from "sonner";
 
 import { PhotoViewer } from "@/components/photo-viewer";

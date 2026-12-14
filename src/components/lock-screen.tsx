@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Check, Delete, ScanBarcode, Search, X, Zap } from "lucide-react";
+import { Camera, Check, Delete, ScanBarcode, Search, X, Zap } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { useBarcodeContext } from "@/lib/barcode-context";

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Building2, ChevronDown, Search, X } from "lucide-react";
+import { Building2, ChevronDown, Search, X } from "@/components/icons";
 import { useAuth } from "@/lib/auth-context";
 import { supabase, type Store } from "@/lib/supabase";
 import { cn } from "@/lib/utils";

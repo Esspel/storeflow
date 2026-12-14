@@ -10,7 +10,7 @@ import {
   Circle as XCircle,
   Ban,
   ArchiveX,
-} from "lucide-react";
+} from "@/components/icons";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";

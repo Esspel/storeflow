@@ -16,7 +16,7 @@ import {
   HardDrive,
   RefreshCw,
   Shield,
-} from "lucide-react";
+} from "@/components/icons";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
 
 import { PageHeader } from "@/components/page-header";

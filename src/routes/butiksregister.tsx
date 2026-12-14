@@ -11,7 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import { supabase, type Store as StoreType } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";

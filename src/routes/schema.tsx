@@ -25,7 +25,7 @@ import {
   ArrowLeftRight,
   RefreshCw,
   Sparkles,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { useVirtualList } from "@/hooks/use-virtual-list";
 

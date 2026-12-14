@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Camera } from "lucide-react";
+import { Camera } from "@/components/icons";
 
 const CameraScanner = React.lazy(() =>
   import("@/components/camera-scanner").then((m) => ({ default: m.CameraScanner })),

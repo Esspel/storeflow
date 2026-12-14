@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Keyboard, X } from "lucide-react";
+import { Keyboard, X } from "@/components/icons";
 import { useAuth } from "@/lib/auth-context";
 
 type Shortcut = {

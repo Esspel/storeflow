@@ -31,7 +31,7 @@ import {
   Info,
   ExternalLink,
   Users,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { PageHeader } from "@/components/page-header";
 import { PhotoViewer } from "@/components/photo-viewer";

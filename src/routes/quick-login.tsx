@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Store, ArrowRight } from "lucide-react";
+import { Store, ArrowRight } from "@/components/icons";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth-context";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";

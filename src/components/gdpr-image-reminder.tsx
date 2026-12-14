@@ -1,4 +1,4 @@
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "@/components/icons";
 
 /**
  * GDPR reminder shown next to any camera/upload button in the app.

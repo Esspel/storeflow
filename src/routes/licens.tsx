@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft } from "@/components/icons";
 import { Progress } from "@/components/ui/progress";
 
 export const Route = createFileRoute("/licens")({
@@ -106,7 +106,7 @@ function LicensePage() {
               ["Tailwind CSS", "MIT", "tailwindlabs/tailwindcss"],
               ["Supabase JS", "MIT", "supabase/supabase-js"],
               ["Radix UI", "MIT", "radix-ui/primitives"],
-              ["Lucide React", "ISC", "lucide-icons/lucide"],
+              ["Coop Design System (ID26-ikoner)", "—", "designsystem.coop.se"],
               ["date-fns", "MIT", "date-fns/date-fns"],
               ["Recharts", "MIT", "recharts/recharts"],
               ["Sonner", "MIT", "emilkowalski/sonner"],

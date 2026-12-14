@@ -42,7 +42,7 @@ import {
   Filter,
   Plus,
   RotateCcw,
-} from "lucide-react";
+} from "@/components/icons";
 // Re-export from shelfLife.ts for compatibility with existing imports
 import {
   calculateShelfLifeStatus,

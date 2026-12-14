@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { X, Zap, ZapOff } from "lucide-react";
+import { X, Zap, ZapOff } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { BrowserMultiFormatOneDReader } from "@zxing/browser";
 import { DecodeHintType } from "@zxing/library";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Eye, EyeOff, KeyRound, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound, Sparkles } from "@/components/icons";
 
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";

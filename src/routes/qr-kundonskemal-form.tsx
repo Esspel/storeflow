@@ -7,7 +7,7 @@ import {
   ImagePlus,
   ShoppingCart,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import { supabase, compressImage } from "@/lib/supabase";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

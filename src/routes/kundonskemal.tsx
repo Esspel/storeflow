@@ -14,7 +14,7 @@ import {
   Store as StoreIcon,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 const CameraScanner = React.lazy(() =>
   import("@/components/camera-scanner").then((m) => ({ default: m.CameraScanner })),
 );

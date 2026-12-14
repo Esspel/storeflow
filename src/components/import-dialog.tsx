@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Upload, X, FileText, ChevronDown, Loader as Loader2 } from "lucide-react";
+import { Upload, X, FileText, ChevronDown, Loader as Loader2 } from "@/components/icons";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

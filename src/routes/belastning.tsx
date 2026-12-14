@@ -7,7 +7,7 @@ import {
   RefreshCw,
   TriangleAlert as AlertTriangle,
   Users,
-} from "lucide-react";
+} from "@/components/icons";
 import { supabase, type AppUser } from "@/lib/supabase";
 import { localDateStr } from "@/lib/task-utils";
 import { useAuth } from "@/lib/auth-context";

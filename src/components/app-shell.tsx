@@ -24,7 +24,7 @@ import {
   Box,
   Navigation,
   TriangleAlert as AlertTriangle,
-} from "lucide-react";
+} from "@/components/icons";
 import { ROLE_LABELS, HIERARCHY_LABELS, isPageHidden, supabase } from "@/lib/supabase";
 import { LockScreen } from "@/components/lock-screen";
 import { GlobalStoreSelector } from "@/components/global-store-selector";

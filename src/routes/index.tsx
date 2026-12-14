@@ -8,8 +8,8 @@ import {
   UserRound,
   ShoppingCart,
   RefreshCw,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+} from "@/components/icons";
+import type { IconComponent } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
@@ -189,7 +189,7 @@ function QuickCard({
   tone,
 }: {
   to: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   title: string;
   desc: string;
   tone: "info" | "warning" | "success" | "primary" | "muted" | "destructive" | "accent";
