@@ -1204,8 +1204,12 @@ function ErstatningsCheckPage() {
         fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
       ]);
 
+      // Filter masterData to only articles that exist in this store's products
+      const activeSapArticleIds = new Set((productsData ?? []).map((p: any) => p.sap_article_id).filter(Boolean));
+      const filteredMasterData = (masterData ?? []).filter((m: any) => activeSapArticleIds.has(m.sap_article_id));
+
       const masterMap = new Map(
-        (masterData ?? []).map((record: any) => [record.sap_article_id, record]),
+        filteredMasterData.map((record: any) => [record.sap_article_id, record]),
       );
       const deliveriesByArticle = new Map<string, any[]>();
       for (const delivery of deliveriesData ?? []) {
