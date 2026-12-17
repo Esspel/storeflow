@@ -48,7 +48,7 @@ describe("reload session resilience", () => {
     expect(
       source,
       "Background validation must handle network errors without clearing session",
-    ).toContain("// result.user is null and !needsRemoval → network error");
+    ).toContain("Network error — keep session alive");
   });
 
   it("sets hasCheckedAuth only after IDB read completes (not after network validation)", () => {
@@ -92,13 +92,13 @@ describe("reload session resilience", () => {
     );
   });
 
-  it("login page does not expose user names in PIN mode", () => {
+  it("login page does not have PIN mode (PIN is only in quick-login/lock-screen)", () => {
     const source = fs.readFileSync(LOGIN_PATH, "utf-8");
-    // PIN mode must NOT fetch or display user names
-    // The username is manually entered, and no user list is shown
-    expect(source, "PIN mode should not display a user list with names").not.toContain("userList");
-    expect(source, "PIN mode should call login with pin parameter").toContain(
-      'login(username, "", pin)',
+    // PIN login was removed from /login page (commit 4f9a087)
+    // PIN is only in quick-login and lock-screen quick switcher
+    expect(source, "PIN mode should not exist on login page").not.toContain("pin");
+    expect(source, "Login should call login with username/password").toContain(
+      "login(username, password)",
     );
   });
 });
