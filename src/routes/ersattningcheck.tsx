@@ -637,7 +637,7 @@ function ErstatningsCheckPage() {
     | "week"
     | "all"
     | "custom"
-  >("ytd");
+  >("last30");
   const [statisticsCustomFrom, setStatisticsCustomFrom] = useState("");
   const [statisticsCustomTo, setStatisticsCustomTo] = useState("");
   const [categoryMappings, setCategoryMappings] = useState<DeliveryCategoryMapping[]>([]);
@@ -733,24 +733,64 @@ function ErstatningsCheckPage() {
     })();
   }, [activeStore?.id]);
 
-  const refreshImportDates = async () => {
-    if (!activeStore?.id) return;
-    const allData = await fetchAllRows(
-      supabaseClient,
-      "store_product_deliveries",
-      "arrival_date",
-      { column: "store_id", value: activeStore!.id },
-      { column: "arrival_date", ascending: false },
-    );
-    const unique = Array.from(
-      new Set(
-        (allData ?? [])
-          .filter((row: any) => row.arrival_date != null)
-          .map((row: any) => String(row.arrival_date)),
-      ),
-    );
-    setImportDates(unique);
-  };
+  // Hjälpfunktion för att hämta leveranser inom ett tidsfönster
+  // Undviker timeout vid stora datamängder genom att bara hämta de senaste 90 dagarna
+  async function fetchRecentDeliveringsData(
+    supabaseClient: typeof supabase,
+    storeId: string,
+    days: number = 30,
+  ): Promise<any[]> {
+    const cutoffDate = new Date();
+    cutoffDate.setDate(cutoffDate.getDate() - days);
+    const isoCutoff = cutoffDate.toISOString();
+
+    // Använd keyset-paginering med ett cutoff-filter för att undvika att hämta ALL data
+    const all: any[] = [];
+    const isAscending = false;
+    const orderColumn = "arrival_date";
+    const idColumn = "id";
+
+    let lastId: string | null = null;
+    while (true) {
+      let query = supabaseClient.from("store_product_deliveries").select(
+        "id, sap_article_id, best_before_date, arrival_date, status, delivery_number, product_name, brand, category, total_price",
+      );
+      query = query.eq("store_id", storeId);
+      // Filtrera bort leveranser äldre än cutoff
+      query = query.gt("arrival_date", isoCutoff);
+      query = query.order(orderColumn, { ascending: isAscending });
+      query = query.order(idColumn, { ascending: true });
+      if (lastId !== null && isValidUuid(lastId)) query = query.gt(idColumn, lastId);
+      query = query.range(0, 500 - 1); // Hämtar max 500 per iteration för snabbhet
+
+      const { data, error } = await query;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+
+      all.push(...data);
+      if (data.length < 500) break;
+      lastId = String((data[data.length - 1] as any)[idColumn]);
+      if (!isValidUuid(lastId)) lastId = null;
+      // Om vi precis har passerat cutoff och ingen ny data finns, bryt
+      if (all.length > 0 && new Date(all[all.length - 1].arrival_date) < cutoffDate) break;
+    }
+    return all;
+  }
+
+  async function loadShelfLifeData() {
+    setIsLoading(true);
+    try {
+      const [productsData, masterData, deliveriesData] = await Promise.all([
+        getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
+        // product_shelf_life är global data – hämta men filtrera mot våra artikler senare
+        fetchAllRows(
+          supabaseClient,
+          "product_shelf_life",
+          "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
+        ),
+        // Använd tidsbegränsad hämtning för att undvika timeout
+        fetchRecentDeliveringsData(supabaseClient, activeStore!.id, 30),
+      ]);
 
   useEffect(() => {
     if (!activeStore?.id) return;
@@ -1113,8 +1153,29 @@ function ErstatningsCheckPage() {
     })();
   }, [activeStore?.id]);
 
+  // When statistics period changes, reload shelf life data for the selected period
+  useEffect(() => {
+    if (!activeStore?.id) return;
+    // Map statistics period to approximate days
+    let days = 30; // default
+    if (statisticsPeriod === "last30" || statisticsPeriod === "thisMonth" || statisticsPeriod === "lastMonth") {
+      days = 30;
+    } else if (statisticsPeriod === "last12" || statisticsPeriod === "ytd") {
+      days = 365;
+    } else if (statisticsPeriod === "all") {
+      days = 1825; // 5 years as practical limit
+    } else if (statisticsPeriod === "week") {
+      days = 7;
+    } else if (statisticsPeriod === "custom" && statisticsCustomFrom && statisticsCustomTo) {
+      const from = new Date(statisticsCustomFrom);
+      const to = new Date(statisticsCustomTo);
+      days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)));
+    }
+    void loadShelfLifeData(days);
+  }, [statisticsPeriod, activeStore?.id, statisticsCustomFrom, statisticsCustomTo]);
+
   // Load shelf life data
-  async function loadShelfLifeData() {
+  async function loadShelfLifeData(days: number = 30) {
     setIsLoading(true);
     try {
       const [productsData, masterData, deliveriesData] = await Promise.all([
@@ -1124,13 +1185,8 @@ function ErstatningsCheckPage() {
           "product_shelf_life",
           "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
         ),
-        fetchAllRows(
-          supabaseClient,
-          "store_product_deliveries",
-          "id, sap_article_id, best_before_date, arrival_date, status, delivery_number, product_name, brand, category, total_price",
-          { column: "store_id", value: activeStore!.id },
-          { column: "arrival_date", ascending: false },
-        ),
+        // Hämta leveranser baserat på statistikperiodens tidsfönster
+        fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
       ]);
 
       const masterMap = new Map(
@@ -4828,6 +4884,7 @@ function ErstatningsCheckPage() {
                       {formatDeliveryDate(date)}
                     </Button>
                   ))}
+                  <span className="text-xs text-coop-gray-600 ml-2">(endast de senaste 30 dagarna)</span>
                 </div>
                 {importDates.length > 5 && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
