@@ -537,6 +537,9 @@ function ErstatningsCheckPage() {
   const [productsCache, setProductsCache] = useState<any[] | null>(null);
   const [productsCacheStore, setProductsCacheStore] = useState<string | null>(null);
   const [productsCacheVersion, setProductsCacheVersion] = useState(0);
+  const [shelfLifeCache, setShelfLifeCache] = useState<any[] | null>(null);
+  const [shelfLifeCacheStore, setShelfLifeCacheStore] = useState<string | null>(null);
+  const [shelfLifeCacheVersion, setShelfLifeCacheVersion] = useState(0);
 
   async function getProductsData(storeId: string, columns: string) {
     const cacheKey = `${storeId}:${columns}:${productsCacheVersion}`;
@@ -557,6 +560,21 @@ function ErstatningsCheckPage() {
     setProductsCache(result);
     setProductsCacheStore(cacheKey);
     return result;
+  }
+
+  async function getShelfLifeData(storeId: string, columns: string) {
+    const cacheKey = `${storeId}:${columns}:${shelfLifeCacheVersion}`;
+    if (shelfLifeCache && shelfLifeCacheStore === cacheKey) {
+      return shelfLifeCache;
+    }
+    const data = await fetchAllRows(
+      supabaseClient,
+      "product_shelf_life",
+      columns,
+    );
+    setShelfLifeCache(data);
+    setShelfLifeCacheStore(cacheKey);
+    return data;
   }
 
   function invalidateProductsCache() {
@@ -798,6 +816,7 @@ function ErstatningsCheckPage() {
   }, [activeStore?.id]);
 
   // When statistics period changes, reload shelf life data for the selected period
+  // Skip on mount: the initial load (from the activeStore effect) already runs with 30 days.
   useEffect(() => {
     if (!activeStore?.id) return;
     // Map statistics period to approximate days
@@ -815,6 +834,7 @@ function ErstatningsCheckPage() {
       const to = new Date(statisticsCustomTo);
       days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)));
     }
+    if (statisticsPeriod === "last30") return;
     void loadShelfLifeData(days);
   }, [statisticsPeriod, activeStore?.id, statisticsCustomFrom, statisticsCustomTo]);
 
@@ -1178,12 +1198,7 @@ function ErstatningsCheckPage() {
     try {
       const [productsData, masterData, deliveriesData] = await Promise.all([
         getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
-        fetchAllRows(
-          supabaseClient,
-          "product_shelf_life",
-          "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
-          { column: "store_id", value: activeStore!.id },
-        ),
+        getShelfLifeData(activeStore!.id, "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
         // Använd tidsbegränsad hämtning för att undvika timeout
         fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
       ]);
