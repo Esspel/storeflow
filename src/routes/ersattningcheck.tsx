@@ -1149,7 +1149,7 @@ function ErstatningsCheckPage() {
       try {
         await Promise.race([
           Promise.all([
-            loadShelfLifeData(),
+            loadShelfLifeData(30),
             loadCategoryMappings(),
             loadReclamationStatuses(),
             (async () => {
@@ -1161,7 +1161,7 @@ function ErstatningsCheckPage() {
               return count ?? 0;
             })(),
           ]),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 30000)),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 120000)),
         ]);
         setIsInitialLoading(false);
       } catch (error) {
@@ -1182,6 +1182,7 @@ function ErstatningsCheckPage() {
           supabaseClient,
           "product_shelf_life",
           "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
+          { column: "store_id", value: activeStore!.id },
         ),
         // Använd tidsbegränsad hämtning för att undvika timeout
         fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
