@@ -1104,7 +1104,7 @@ function ErstatningsCheckPage() {
         if (rpcError) throw rpcError;
       }
 
-      await loadShelfLifeData();
+      await loadShelfLifeData(30);
       invalidateProductsCache();
       setStep("shelf-life");
       void refreshImportDates();
