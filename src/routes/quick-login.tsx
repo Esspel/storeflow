@@ -216,19 +216,16 @@ function QuickLoginPage() {
     submitBarcodeRef.current = submitBarcode;
   }, [submitBarcode]);
 
-  const handleHiddenInputKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        const val = hiddenInputRef.current?.value.trim() ?? "";
-        if (hiddenInputRef.current) hiddenInputRef.current.value = "";
-        if (val.length >= 4) {
-          submitBarcodeRef.current?.(val);
-        }
-        e.preventDefault();
+  const handleHiddenInputKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      const val = hiddenInputRef.current?.value.trim() ?? "";
+      if (hiddenInputRef.current) hiddenInputRef.current.value = "";
+      if (val.length >= 4) {
+        submitBarcodeRef.current?.(val);
       }
-    },
-    [],
-  );
+      e.preventDefault();
+    }
+  }, []);
 
   useBarcodeScanner({
     onScan: useCallback((code: string) => {

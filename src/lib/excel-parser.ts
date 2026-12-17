@@ -359,7 +359,10 @@ export async function matchDeliveryNoteToProducts(
   const bySapId = new Map<string, ProductMatchResult["product"]>();
   const byBnr = new Map<string, ProductMatchResult["product"]>();
   for (const p of storeProducts ?? []) {
-    const prod = p as unknown as ProductMatchResult["product"] & { sap_article_id: string; bnr: string | null };
+    const prod = p as unknown as ProductMatchResult["product"] & {
+      sap_article_id: string;
+      bnr: string | null;
+    };
     if (prod.sap_article_id && !bySapId.has(prod.sap_article_id)) {
       bySapId.set(prod.sap_article_id, prod);
     }

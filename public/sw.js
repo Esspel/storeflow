@@ -163,7 +163,9 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match("/").then((r) => r ?? caches.match("/index.html") ?? Response.error())),
+        .catch(() =>
+          caches.match("/").then((r) => r ?? caches.match("/index.html") ?? Response.error()),
+        ),
     );
     return;
   }

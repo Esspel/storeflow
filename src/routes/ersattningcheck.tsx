@@ -397,15 +397,16 @@ async function fetchAllRows(
   const orderColumn = order?.column ?? idColumn;
   const eqFilters = eq ? (Array.isArray(eq) ? eq : [eq]) : [];
 
-  // Offset-paginering med deterministisk ordning (orderColumn + id som
-  // tiebreak). Undviker .or()-strängar som bryter på NULL/komman i värden.
-  let from = 0;
+  // Keyset-paginering (cursor på id) istället för offset. Offset bröt tills
+  // statement timeout vid stora tabeller; id-cursor ger samma fulla uppsättning.
+  let lastId: string | null = null;
   while (true) {
     let query = supabaseClient.from(table).select(select);
     for (const f of eqFilters) query = query.eq(f.column, f.value);
     query = query.order(orderColumn, { ascending: isAscending });
     query = query.order(idColumn, { ascending: true });
-    query = query.range(from, from + batchSize - 1);
+    if (lastId !== null) query = query.gt(idColumn, lastId);
+    query = query.range(0, batchSize - 1);
 
     const { data, error } = await query;
     if (error) throw error;
@@ -413,7 +414,7 @@ async function fetchAllRows(
 
     all.push(...data);
     if (data.length < batchSize) break;
-    from += batchSize;
+    lastId = String((data[data.length - 1] as any)[idColumn]);
   }
   return all;
 }
@@ -609,6 +610,7 @@ function ErstatningsCheckPage() {
   const [matchResults, setMatchResults] = useState<ProductMatchResult[]>([]);
   const [shelfLifeRecords, setShelfLifeRecords] = useState<ShelfLifeRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [editingShelfLifeId, setEditingShelfLifeId] = useState<string | null>(null);
   const [editingShelfLifeValue, setEditingShelfLifeValue] = useState("");
   const [deliveryStatistics, setDeliveryStatistics] = useState<DeliveryStatistic[]>([]);
@@ -883,9 +885,7 @@ function ErstatningsCheckPage() {
       await handleMatchProducts(parsed.rows);
       // Track imported SAP article IDs for undo functionality
       const importedIds = new Set<string>(
-        parsed.rows
-          .filter((row) => row.sapProduktId)
-          .map((row) => String(row.sapProduktId).trim())
+        parsed.rows.filter((row) => row.sapProduktId).map((row) => String(row.sapProduktId).trim()),
       );
       setImportedSapArticleIds(importedIds);
       setImportSuccess(`Importerade och sparade ${parsed.totalRows} artiklar`);
@@ -1089,6 +1089,7 @@ function ErstatningsCheckPage() {
         .eq("store_id", activeStore!.id)
         .eq("is_active", true);
       setTotalProductCount(count ?? 0);
+      setIsInitialLoading(false);
     })();
   }, [activeStore?.id]);
 
@@ -1301,34 +1302,35 @@ function ErstatningsCheckPage() {
     // Fetch all articles from product_shelf_life with sap_data_missing = true
     // Use pagination to avoid 400 errors from too many rows
     const PAGE_SIZE = 1000;
-    let allMissingSapData: any[] = [];
-    let from = 0;
+    const allMissingSapData: any[] = [];
+    let lastId: string | null = null;
     let hasMore = true;
 
     while (hasMore) {
-      const { data: pageData, error: pageError } = await supabase
+      let query = supabase
         .from("product_shelf_life")
         .select("sap_article_id, shelf_lifetime_days, next_sap_check")
         .eq("sap_data_missing", true)
-        .range(from, from + PAGE_SIZE - 1);
+        .order("id", { ascending: true });
+      if (lastId !== null) query = query.gt("id", lastId);
+      query = query.range(0, PAGE_SIZE - 1);
 
+      const { data: pageData, error: pageError } = await query;
       if (pageError) {
         console.error("Error fetching missing SAP articles:", pageError);
         toast.error("Kunde inte hämta artiklar med saknad SAP-data.");
         return;
       }
-
       if (!pageData || pageData.length === 0) {
         hasMore = false;
       } else {
         allMissingSapData.push(...pageData);
-        from += PAGE_SIZE;
+        lastId = String((pageData[pageData.length - 1] as any).id);
         if (pageData.length < PAGE_SIZE) {
           hasMore = false;
         }
       }
     }
-
     const missingSapData = allMissingSapData;
 
     if (!missingSapData || missingSapData.length === 0) {
@@ -1434,7 +1436,11 @@ function ErstatningsCheckPage() {
     }
     // Resolve any store_id values to their sap_site_id via the stores table.
     const distinctStoreIds = Array.from(
-      new Set([...articleToSiteId.values()].filter((v) => v !== activeStore!.id && v !== activeStore!.sap_site_id)),
+      new Set(
+        [...articleToSiteId.values()].filter(
+          (v) => v !== activeStore!.id && v !== activeStore!.sap_site_id,
+        ),
+      ),
     );
     if (distinctStoreIds.length > 0) {
       const storeSiteById = new Map<string, string>();
@@ -1464,7 +1470,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                     `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -1504,13 +1510,30 @@ function ErstatningsCheckPage() {
                   }
                   const result = parsed.d || null;
                   if (parsed.error) {
-                    const sapMsg = parsed.error?.message?.value ?? parsed.error?.code ?? "Okänt SAP-fel";
-                    console.error(`[SAP fetch] SAP error for article ${sapArticleId}:`, parsed.error);
-                    return { sapArticleId, error: `SAP-fel: ${sapMsg}`, success: false, type: "sap_error" };
+                    const sapMsg =
+                      parsed.error?.message?.value ?? parsed.error?.code ?? "Okänt SAP-fel";
+                    console.error(
+                      `[SAP fetch] SAP error for article ${sapArticleId}:`,
+                      parsed.error,
+                    );
+                    return {
+                      sapArticleId,
+                      error: `SAP-fel: ${sapMsg}`,
+                      success: false,
+                      type: "sap_error",
+                    };
                   }
                   if (!result) {
-                    console.error(`[SAP fetch] No data from SAP for article ${sapArticleId}`, parsed);
-                    return { sapArticleId, error: "No data from SAP", success: false, type: "no_data" };
+                    console.error(
+                      `[SAP fetch] No data from SAP for article ${sapArticleId}`,
+                      parsed,
+                    );
+                    return {
+                      sapArticleId,
+                      error: "No data from SAP",
+                      success: false,
+                      type: "no_data",
+                    };
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
@@ -1518,7 +1541,16 @@ function ErstatningsCheckPage() {
                   articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
                   sapArticleId,
                 )
-                  .then((data) => (data ? { sapArticleId, data, success: true, type: "direct_success" } : { sapArticleId, error: "No data from SAP", success: false, type: "no_data" }))
+                  .then((data) =>
+                    data
+                      ? { sapArticleId, data, success: true, type: "direct_success" }
+                      : {
+                          sapArticleId,
+                          error: "No data from SAP",
+                          success: false,
+                          type: "no_data",
+                        },
+                  )
                   .catch((error) => {
                     console.error(`[SAP fetch] Direct error for article ${sapArticleId}:`, error);
                     return {
@@ -1931,7 +1963,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                     `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -1971,13 +2003,30 @@ function ErstatningsCheckPage() {
                   }
                   const result = parsed.d || null;
                   if (parsed.error) {
-                    const sapMsg = parsed.error?.message?.value ?? parsed.error?.code ?? "Okänt SAP-fel";
-                    console.error(`[SAP fetch] SAP error for article ${sapArticleId}:`, parsed.error);
-                    return { sapArticleId, error: `SAP-fel: ${sapMsg}`, success: false, type: "sap_error" };
+                    const sapMsg =
+                      parsed.error?.message?.value ?? parsed.error?.code ?? "Okänt SAP-fel";
+                    console.error(
+                      `[SAP fetch] SAP error for article ${sapArticleId}:`,
+                      parsed.error,
+                    );
+                    return {
+                      sapArticleId,
+                      error: `SAP-fel: ${sapMsg}`,
+                      success: false,
+                      type: "sap_error",
+                    };
                   }
                   if (!result) {
-                    console.error(`[SAP fetch] No data from SAP for article ${sapArticleId}`, parsed);
-                    return { sapArticleId, error: "No data from SAP", success: false, type: "no_data" };
+                    console.error(
+                      `[SAP fetch] No data from SAP for article ${sapArticleId}`,
+                      parsed,
+                    );
+                    return {
+                      sapArticleId,
+                      error: "No data from SAP",
+                      success: false,
+                      type: "no_data",
+                    };
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
@@ -1985,7 +2034,16 @@ function ErstatningsCheckPage() {
                   articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
                   sapArticleId,
                 )
-                  .then((data) => (data ? { sapArticleId, data, success: true, type: "direct_success" } : { sapArticleId, error: "No data from SAP", success: false, type: "no_data" }))
+                  .then((data) =>
+                    data
+                      ? { sapArticleId, data, success: true, type: "direct_success" }
+                      : {
+                          sapArticleId,
+                          error: "No data from SAP",
+                          success: false,
+                          type: "no_data",
+                        },
+                  )
                   .catch((error) => {
                     console.error(`[SAP fetch] Direct error for article ${sapArticleId}:`, error);
                     return {
@@ -3103,21 +3161,22 @@ function ErstatningsCheckPage() {
         delivery_number?: string | null;
       }> = [];
       {
-        let from = 0;
         const PAGE = 1000;
+        let lastId: string | null = null;
         while (true) {
-          const { data, error } = await supabase
+          let query = supabase
             .from("reclamations")
             .select("sap_article_id, status, arrival_date, delivery_number, store_id")
             .or(`store_id.eq.${activeStore!.id},store_id.is.null`)
-            .order("created_at", { ascending: false })
-            .order("id", { ascending: true })
-            .range(from, from + PAGE - 1);
+            .order("id", { ascending: true });
+          if (lastId !== null) query = query.gt("id", lastId);
+          query = query.range(0, PAGE - 1);
+          const { data, error } = await query;
           if (error) throw error;
           if (!data || data.length === 0) break;
           reclamations.push(...(data as any));
           if (data.length < PAGE) break;
-          from += PAGE;
+          lastId = String((data[data.length - 1] as any).id);
         }
       }
 
@@ -3895,9 +3954,7 @@ function ErstatningsCheckPage() {
             sap_article_id: item.sap_article_id,
             status: dbStatus,
             notes: `Hanterad via Hantera varor: ${new Date().toISOString()}`,
-            arrival_date: item.delivery_date
-              ? localDateStr(new Date(item.delivery_date))
-              : null,
+            arrival_date: item.delivery_date ? localDateStr(new Date(item.delivery_date)) : null,
             best_before_date: item.best_before_date
               ? localDateStr(new Date(item.best_before_date))
               : null,
@@ -4355,6 +4412,21 @@ function ErstatningsCheckPage() {
     );
   }
 
+  // Laddningsmeny som visas när produkterna hämtas från databasen vid sidöppning
+  if (isInitialLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center">
+          <Loader2 className="h-10 w-10 animate-spin text-coop-blue-500 mb-3" />
+          <h2 className="text-lg font-semibold text-coop-gray-900 mb-2">Laddar produkter…</h2>
+          <p className="text-coop-gray-900">
+            Hämtar produktdata från databasen, vänta ett ögonblick.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="container mx-auto p-6 max-w-7xl">
       <PageHeader
@@ -4495,7 +4567,8 @@ function ErstatningsCheckPage() {
             {sapFetchStatus.errorCount > 0 && (
               <Alert variant="destructive">
                 <AlertDescription>
-                  {sapFetchStatus.errorCount} artikel{sapFetchStatus.errorCount === 1 ? "" : "lar"} misslyckades. {sapFetchStatus.errorMessage ?? ""}
+                  {sapFetchStatus.errorCount} artikel{sapFetchStatus.errorCount === 1 ? "" : "lar"}{" "}
+                  misslyckades. {sapFetchStatus.errorMessage ?? ""}
                 </AlertDescription>
               </Alert>
             )}
@@ -4534,9 +4607,7 @@ function ErstatningsCheckPage() {
               </div>
               {sapFetchStatus.errorCount > 0 && (
                 <div className="bg-red-50 rounded-lg p-3 text-center">
-                  <div className="font-semibold text-red-600">
-                    {sapFetchStatus.errorCount}
-                  </div>
+                  <div className="font-semibold text-red-600">{sapFetchStatus.errorCount}</div>
                   <div className="text-coop-gray-600">Misslyckade</div>
                 </div>
               )}

@@ -1723,9 +1723,7 @@ function SchemaPage() {
             toast.error(`Fel vid sparande av leveransplan: ${planErr?.message}`);
             continue;
           }
-          toast.success(
-            `Leveransplan importerad från ${file.name} (${rows.length} leveranser)`,
-          );
+          toast.success(`Leveransplan importerad från ${file.name} (${rows.length} leveranser)`);
         } catch (err) {
           toast.error(`Fel vid läsning av ${file.name}`);
           console.error(err);
@@ -3031,7 +3029,9 @@ function SchemaPage() {
                           <Truck className="h-5 w-5 shrink-0" style={{ color: c.text }} />
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-coop-gray-900">{label}</p>
-                            {d.supplier && <p className="text-xs text-coop-gray-900">{d.supplier}</p>}
+                            {d.supplier && (
+                              <p className="text-xs text-coop-gray-900">{d.supplier}</p>
+                            )}
                           </div>
                           <span
                             className="text-sm font-mono font-bold shrink-0"
@@ -3054,8 +3054,7 @@ function SchemaPage() {
                   const mobileDayTasks = scheduleTasks
                     .filter((t) => t.due_date && toLocalDateStr(t.due_date) === currentDate)
                     .sort(
-                      (a, b) =>
-                        new Date(a.due_date!).getTime() - new Date(b.due_date!).getTime(),
+                      (a, b) => new Date(a.due_date!).getTime() - new Date(b.due_date!).getTime(),
                     );
                   if (mobileDayTasks.length === 0) {
                     return (

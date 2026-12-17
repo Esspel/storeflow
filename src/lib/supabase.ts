@@ -428,7 +428,6 @@ export function logAudit(
     .then(() => {});
 }
 
-
 export function errorToSwedish(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/jwt expired|token.*expired|401/i.test(msg)) {

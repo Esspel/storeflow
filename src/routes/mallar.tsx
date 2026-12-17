@@ -516,9 +516,9 @@ function MallarPage() {
   const [bulkTaskConfigs, setBulkTaskConfigs] = useState<BulkTaskConfig[]>([]);
   const [bulkCreating, setBulkCreating] = useState(false);
   const [allUsers, setAllUsers] = useState<AppUser[]>([]);
-  const [allGroups, setAllGroups] = useState<
-    (UserGroup & { members?: { user_id: string }[] })[]
-  >([]);
+  const [allGroups, setAllGroups] = useState<(UserGroup & { members?: { user_id: string }[] })[]>(
+    [],
+  );
   // Scheduled users per date: date → Map<userId, { start: string; end: string }[]>
   const [scheduledUsersByDate, setScheduledUsersByDate] = useState<
     Record<string, Map<string, { start: string; end: string }[]>>
@@ -5713,9 +5713,7 @@ function MallarPage() {
                 >
                   <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-semibold">
-                      Fel: Beroende mallar saknas i batchen
-                    </p>
+                    <p className="font-semibold">Fel: Beroende mallar saknas i batchen</p>
                     <ul className="mt-1 list-disc pl-4 space-y-0.5">
                       {missingDeps.map((m, i) => (
                         <li key={i}>

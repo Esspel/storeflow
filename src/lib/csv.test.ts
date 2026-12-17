@@ -10,8 +10,8 @@ describe("csv", () => {
     ]);
   });
 
-  it("parseCSV hanterar BOM, \\r\\n och \"\"-escape", () => {
-    const text = "﻿a;b\r\n\"x\"\"y\";2\r\n";
+  it('parseCSV hanterar BOM, \\r\\n och ""-escape', () => {
+    const text = '﻿a;b\r\n"x""y";2\r\n';
     expect(parseCSV(text)).toEqual([
       ["a", "b"],
       ['x"y', "2"],

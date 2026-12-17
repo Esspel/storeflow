@@ -226,9 +226,9 @@ export function AppShell() {
 
   const isActive = (to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
 
-  const moreRoutes = [
-    { to: "/kundrunda", label: "Kundrunda", Icon: UserRound },
-  ].filter((r) => !isPageHidden(user, r.to));
+  const moreRoutes = [{ to: "/kundrunda", label: "Kundrunda", Icon: UserRound }].filter(
+    (r) => !isPageHidden(user, r.to),
+  );
   const isMoreActive = moreRoutes.some((r) => isActive(r.to));
 
   const nav = [
@@ -280,26 +280,28 @@ export function AppShell() {
         className="fixed bottom-0 left-0 right-0 z-50 flex border-t border-border/60 bg-coop-gray-100/85 backdrop-blur-sm pb-safe md:hidden"
         data-safe-bottom
       >
-        {visibleNav.filter((item) => !item.mobileHidden).map(({ to, label, Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            className={cn(
-              "flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors touch-target",
-              isActive(to) ? "text-primary" : "text-coop-gray-900",
-            )}
-          >
-            <div
+        {visibleNav
+          .filter((item) => !item.mobileHidden)
+          .map(({ to, label, Icon }) => (
+            <Link
+              key={to}
+              to={to}
               className={cn(
-                "flex h-6 w-10 items-center justify-center rounded-full transition-all",
-                isActive(to) ? "bg-primary/10" : "bg-transparent",
+                "flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors touch-target",
+                isActive(to) ? "text-primary" : "text-coop-gray-900",
               )}
             >
-              <Icon className="h-4 w-4" />
-            </div>
-            <span className="leading-none">{label}</span>
-          </Link>
-        ))}
+              <div
+                className={cn(
+                  "flex h-6 w-10 items-center justify-center rounded-full transition-all",
+                  isActive(to) ? "bg-primary/10" : "bg-transparent",
+                )}
+              >
+                <Icon className="h-4 w-4" />
+              </div>
+              <span className="leading-none">{label}</span>
+            </Link>
+          ))}
         {moreRoutes.length > 0 && (
           <button
             onClick={() => setMoreOpen(true)}

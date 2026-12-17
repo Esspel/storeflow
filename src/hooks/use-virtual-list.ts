@@ -40,10 +40,7 @@ export function useVirtualList<T>(items: T[], rowHeight = 56, overscan = 5) {
     setScrollTop(e.currentTarget.scrollTop);
   }, []);
   const maxStart = Math.max(0, items.length - 1);
-  const startIndex = Math.min(
-    Math.max(0, Math.floor(scrollTop / rowHeight) - overscan),
-    maxStart,
-  );
+  const startIndex = Math.min(Math.max(0, Math.floor(scrollTop / rowHeight) - overscan), maxStart);
   const endIndex = Math.min(
     items.length,
     Math.ceil((scrollTop + containerHeight) / rowHeight) + overscan,

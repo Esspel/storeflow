@@ -472,7 +472,9 @@ function toggleGroupWithMembers(
 
   const removeSet = new Set(memberIds);
   const keepSet = new Set(
-    nextGroupIds.flatMap((id) => groups.find((g) => g.id === id)?.members?.map((m) => m.user_id) ?? []),
+    nextGroupIds.flatMap(
+      (id) => groups.find((g) => g.id === id)?.members?.map((m) => m.user_id) ?? [],
+    ),
   );
   return {
     assigneeGroupIds: nextGroupIds,
@@ -5615,7 +5617,12 @@ function TasksPage() {
                     onToggleGroup={(gid) =>
                       setNewTask((p) => ({
                         ...p,
-                        ...toggleGroupWithMembers(gid, p.assigneeGroupIds, p.assigneeUserIds, groups),
+                        ...toggleGroupWithMembers(
+                          gid,
+                          p.assigneeGroupIds,
+                          p.assigneeUserIds,
+                          groups,
+                        ),
                       }))
                     }
                   />
@@ -6416,7 +6423,12 @@ function TasksPage() {
                           if (!p) return p;
                           return {
                             ...p,
-                            ...toggleGroupWithMembers(gid, p.assigneeGroupIds, p.assigneeUserIds, groups),
+                            ...toggleGroupWithMembers(
+                              gid,
+                              p.assigneeGroupIds,
+                              p.assigneeUserIds,
+                              groups,
+                            ),
                           };
                         })
                       }

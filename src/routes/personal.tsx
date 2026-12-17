@@ -1871,7 +1871,9 @@ function AccountsPage() {
                         while (true) {
                           const { data: page, error } = await supabase
                             .from("incidents")
-                            .select("id, title, category, priority, status, description, created_at")
+                            .select(
+                              "id, title, category, priority, status, description, created_at",
+                            )
                             .eq("store_id", activeStore.id)
                             .order("created_at", { ascending: false })
                             .order("id", { ascending: true })

@@ -103,7 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const isAboveStore = currentUser.role === "admin";
 
     if (isAboveStore) {
-      let query = supabase
+      const query = supabase
         .from("stores")
         .select("*, forening:foreningar(*), distrikt:distrikt(*)")
         .order("name");
