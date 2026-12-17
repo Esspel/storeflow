@@ -656,7 +656,7 @@ function ErstatningsCheckPage() {
     | "week"
     | "all"
     | "custom"
-  >("ytd");
+  >("last30");
   const [statisticsCustomFrom, setStatisticsCustomFrom] = useState("");
   const [statisticsCustomTo, setStatisticsCustomTo] = useState("");
   const [categoryMappings, setCategoryMappings] = useState<DeliveryCategoryMapping[]>([]);
@@ -1199,7 +1199,7 @@ function ErstatningsCheckPage() {
     try {
       const [productsData, masterData, deliveriesData] = await Promise.all([
         getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
-        getShelfLifeData(activeStore!.id, "sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
+        getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
         // Använd tidsbegränsad hämtning för att undvika timeout
         fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
       ]);
@@ -2659,7 +2659,7 @@ function ErstatningsCheckPage() {
         fetchAllRows(
           supabaseClient,
           "product_shelf_life",
-          "sap_article_id, shelf_lifetime_days, default_compensation_price_ore",
+          "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore",
         ),
         fetchAllRows(supabaseClient, "products", "store_id"),
         fetchAllRows(supabaseClient, "reclamations", "*"),
@@ -3287,7 +3287,7 @@ function ErstatningsCheckPage() {
       const masterData = await fetchAllRows(
         supabase,
         "product_shelf_life",
-        "sap_article_id, shelf_lifetime_days, temperature_zone, sap_data_missing",
+        "id, sap_article_id, shelf_lifetime_days, temperature_zone, sap_data_missing",
       );
       const masterMap = new Map((masterData ?? []).map((m: any) => [m.sap_article_id, m]));
       const products = await fetchAllRows(
