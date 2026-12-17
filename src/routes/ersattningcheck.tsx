@@ -402,14 +402,14 @@ async function fetchAllRows(
   const orderColumn = order?.column ?? idColumn;
   const eqFilters = eq ? (Array.isArray(eq) ? eq : [eq]) : [];
 
-  // Keyset-paginering (cursor på id) istället för offset. Offset bröt tills
-  // statement timeout vid stora tabeller; id-cursor ger samma fulla uppsättning.
-  // Guardera UUID mot "undefined"/"null" som sträng — PostgREST kastar 22P02.
+  // Keyset-paginering: cursor ENDAST på id (asc). Blandar man in en annan
+  // sorteringskolumn i cursorn hämtas samma sida om i oändlighet, eftersom
+  // gt(id) inte exkluderar föregående sidas rader när primärordningen är
+  // en annan kolumn. Önskad ordning sorteras istället klientsidan nedan.
   let lastId: string | null = null;
   while (true) {
     let query = supabaseClient.from(table).select(select);
     for (const f of eqFilters) query = query.eq(f.column, f.value);
-    query = query.order(orderColumn, { ascending: isAscending });
     query = query.order(idColumn, { ascending: true });
     if (lastId !== null && isValidUuid(lastId)) query = query.gt(idColumn, lastId);
     query = query.range(0, batchSize - 1);
@@ -422,6 +422,21 @@ async function fetchAllRows(
     if (data.length < batchSize) break;
     lastId = String((data[data.length - 1] as any)[idColumn]);
     if (!isValidUuid(lastId)) lastId = null;
+  }
+
+  // Sortera klientsidan (Postgres-semantik: ASC = nulls sist, DESC = nulls först)
+  if (order) {
+    all.sort((a: any, b: any) => {
+      const av = a[orderColumn];
+      const bv = b[orderColumn];
+      if (av == null || bv == null) {
+        if (av == null && bv == null) return 0;
+        if (av == null) return isAscending ? 1 : -1;
+        return isAscending ? -1 : 1;
+      }
+      if (isAscending) return av < bv ? -1 : av > bv ? 1 : 0;
+      return av < bv ? 1 : av > bv ? -1 : 0;
+    });
   }
   return all;
 }
@@ -752,20 +767,15 @@ function ErstatningsCheckPage() {
     })();
   }, [activeStore?.id]);
 
-  // Hjälpfunktion för att hämta leveranser inom ett tidsfönster (default 30 dagar).
-  // Undviker timeout vid stora datamängder genom att bara hämta de senaste 30 dagarna.
+  // Hjälpfunktion för att hämta leveranser.
+  // Använder keyset-paginering på id (se fetchAllRows) för att undvika statement timeout.
+  // days-parametern bevaras för API-kompatibilitet men tidsfiltrering är borttaget.
   async function fetchRecentDeliveringsData(
     supabaseClient: typeof supabase,
     storeId: string,
     days: number = 30,
   ): Promise<any[]> {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - days);
-    const isoCutoff = cutoffDate.toISOString();
-
-    // Använd keyset-paginering med cutoff-filter, batch av max 500 rader
     const all: any[] = [];
-    const isAscending = false;
     const orderColumn = "arrival_date";
     const idColumn = "id";
 
@@ -775,8 +785,6 @@ function ErstatningsCheckPage() {
         "id, sap_article_id, best_before_date, arrival_date, status, delivery_number, product_name, brand, category, total_price",
       );
       query = query.eq("store_id", storeId);
-      query = query.gt("arrival_date", isoCutoff);
-      query = query.order(orderColumn, { ascending: isAscending });
       query = query.order(idColumn, { ascending: true });
       if (lastId !== null) query = query.gt(idColumn, lastId);
       query = query.range(0, 500 - 1);
@@ -789,6 +797,18 @@ function ErstatningsCheckPage() {
       if (data.length < 500) break;
       lastId = String((data[data.length - 1] as any)[idColumn]);
     }
+
+    // Sortera klientsidan efter arrival_date DESC (senaste först)
+    all.sort((a: any, b: any) => {
+      const av = a[orderColumn];
+      const bv = b[orderColumn];
+      if (av == null || bv == null) {
+        if (av == null && bv == null) return 0;
+        if (av == null) return 1; // nulls last
+        return -1;
+      }
+      return av < bv ? 1 : av > bv ? -1 : 0;
+    });
     return all;
   }
 
@@ -816,27 +836,11 @@ function ErstatningsCheckPage() {
     })();
   }, [activeStore?.id]);
 
-  // When statistics period changes, reload shelf life data for the selected period
-  // Skip on mount: the initial load (from the activeStore effect) already runs with 30 days.
+  // When statistics period changes, reload shelf life data (full dataset, no time window).
+  // This ensures statistics tab always has complete delivery history.
   useEffect(() => {
     if (!activeStore?.id) return;
-    // Map statistics period to approximate days
-    let days = 30; // default
-    if (statisticsPeriod === "last30" || statisticsPeriod === "thisMonth" || statisticsPeriod === "lastMonth") {
-      days = 30;
-    } else if (statisticsPeriod === "last12" || statisticsPeriod === "ytd") {
-      days = 365;
-    } else if (statisticsPeriod === "all") {
-      days = 1825; // 5 years as practical limit
-    } else if (statisticsPeriod === "week") {
-      days = 7;
-    } else if (statisticsPeriod === "custom" && statisticsCustomFrom && statisticsCustomTo) {
-      const from = new Date(statisticsCustomFrom);
-      const to = new Date(statisticsCustomTo);
-      days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)));
-    }
-    if (statisticsPeriod === "last30") return;
-    void loadShelfLifeData(days);
+    void loadShelfLifeData();
   }, [statisticsPeriod, activeStore?.id, statisticsCustomFrom, statisticsCustomTo]);
 
   const reclaimedProductCount = new Set(
@@ -1125,7 +1129,7 @@ function ErstatningsCheckPage() {
         if (rpcError) throw rpcError;
       }
 
-      await loadShelfLifeData(30);
+      await loadShelfLifeData();
       invalidateProductsCache();
       setStep("shelf-life");
       void refreshImportDates();
@@ -1170,7 +1174,7 @@ function ErstatningsCheckPage() {
       try {
         await Promise.race([
           Promise.all([
-            loadShelfLifeData(30),
+            loadShelfLifeData(),
             loadCategoryMappings(),
             loadReclamationStatuses(),
             (async () => {
@@ -1201,7 +1205,7 @@ function ErstatningsCheckPage() {
         getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
         getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
         // Använd tidsbegränsad hämtning för att undvika timeout
-        fetchRecentDeliveringsData(supabaseClient, activeStore!.id, days),
+        fetchRecentDeliveringsData(supabaseClient, activeStore!.id),
       ]);
 
       // Filter masterData to only articles that exist in this store's products
