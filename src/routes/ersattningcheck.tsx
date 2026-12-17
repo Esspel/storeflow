@@ -579,6 +579,7 @@ function ErstatningsCheckPage() {
 
   function invalidateProductsCache() {
     setProductsCacheVersion((v) => v + 1);
+    setShelfLifeCacheStore(null);
   }
   const [step, setStep] = useState<
     | "dashboard"
