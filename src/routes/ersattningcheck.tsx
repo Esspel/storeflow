@@ -1087,16 +1087,29 @@ function ErstatningsCheckPage() {
   useEffect(() => {
     if (!activeStore?.id) return;
     void (async () => {
-      await loadShelfLifeData();
-      await loadCategoryMappings();
-      await loadReclamationStatuses();
-      const { count } = await supabase
-        .from("products")
-        .select("id", { count: "exact", head: true })
-        .eq("store_id", activeStore!.id)
-        .eq("is_active", true);
-      setTotalProductCount(count ?? 0);
-      setIsInitialLoading(false);
+      try {
+        await Promise.race([
+          Promise.all([
+            loadShelfLifeData(),
+            loadCategoryMappings(),
+            loadReclamationStatuses(),
+            (async () => {
+              const { count } = await supabase
+                .from("products")
+                .select("id", { count: "exact", head: true })
+                .eq("store_id", activeStore!.id)
+                .eq("is_active", true);
+              return count ?? 0;
+            })(),
+          ]),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 30000)),
+        ]);
+        setIsInitialLoading(false);
+      } catch (error) {
+        console.error("Initial data load failed:", error);
+        // Ensure loading state is cleared even if there's an error
+        setIsInitialLoading(false);
+      }
     })();
   }, [activeStore?.id]);
 
@@ -4436,7 +4449,7 @@ function ErstatningsCheckPage() {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="text-center">
-          <Loader2 className="h-10 w-10 animate-spin text-coop-blue-500 mb-3" />
+          <Loader2 className="mx-auto h-10 w-10 animate-spin text-coop-blue-500 mb-3" />
           <h2 className="text-lg font-semibold text-coop-gray-900 mb-2">Laddar produkter…</h2>
           <p className="text-coop-gray-900">
             Hämtar produktdata från databasen, vänta ett ögonblick.
