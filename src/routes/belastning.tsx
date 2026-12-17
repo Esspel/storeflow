@@ -9,7 +9,7 @@ import {
   Users,
 } from "@/components/icons";
 import { supabase, type AppUser } from "@/lib/supabase";
-import { localDateStr } from "@/lib/task-utils";
+import { localDateStr, midnightStockholm } from "@/lib/task-utils";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader, StatCard } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ type UserLoad = {
 };
 
 function getWeekBounds() {
-  const now = new Date();
+  const now = midnightStockholm(new Date());
   const day = now.getDay();
   const monday = new Date(now);
   monday.setDate(now.getDate() - ((day + 6) % 7));

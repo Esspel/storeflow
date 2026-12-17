@@ -383,6 +383,11 @@ async function fetchSapProductData(
   }
 }
 
+
+function isValidUuid(v: unknown): v is string {
+  return typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+}
+
 async function fetchAllRows(
   supabaseClient: typeof supabase,
   table: string,
@@ -399,13 +404,14 @@ async function fetchAllRows(
 
   // Keyset-paginering (cursor på id) istället för offset. Offset bröt tills
   // statement timeout vid stora tabeller; id-cursor ger samma fulla uppsättning.
+  // Guardera UUID mot "undefined"/"null" som sträng — PostgREST kastar 22P02.
   let lastId: string | null = null;
   while (true) {
     let query = supabaseClient.from(table).select(select);
     for (const f of eqFilters) query = query.eq(f.column, f.value);
     query = query.order(orderColumn, { ascending: isAscending });
     query = query.order(idColumn, { ascending: true });
-    if (lastId !== null) query = query.gt(idColumn, lastId);
+    if (lastId !== null && isValidUuid(lastId)) query = query.gt(idColumn, lastId);
     query = query.range(0, batchSize - 1);
 
     const { data, error } = await query;
@@ -415,6 +421,7 @@ async function fetchAllRows(
     all.push(...data);
     if (data.length < batchSize) break;
     lastId = String((data[data.length - 1] as any)[idColumn]);
+    if (!isValidUuid(lastId)) lastId = null;
   }
   return all;
 }
@@ -2329,9 +2336,21 @@ function ErstatningsCheckPage() {
           .from("delivery_category_flow_mappings")
           .select("id, category, flow")
           .order("category"),
-        supabase.rpc("get_store_distinct_categories", {
-          p_store_id: activeStore!.id,
-        }),
+        (async () => {
+          try {
+            const { data, error } = await supabase.rpc("get_store_distinct_categories", {
+              p_store_id: activeStore!.id,
+            });
+            if (error && error.code === "57014") {
+              console.warn("get_store_distinct_categories timed out — using empty categories");
+              return { data: [], error: null };
+            }
+            return { data, error };
+          } catch (e) {
+            console.error("Error loading distinct categories:", e);
+            return { data: [], error: e };
+          }
+        })(),
       ]);
       if (!mappingsResult.error) {
         mappings = mappingsResult.data ?? [];
