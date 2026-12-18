@@ -795,7 +795,11 @@ function ErstatningsCheckPage() {
 
       all.push(...data);
       if (data.length < 500) break;
-      lastId = String((data[data.length - 1] as any)[idColumn]);
+      const nextId = String((data[data.length - 1] as any)[idColumn]);
+      if (!isValidUuid(nextId) || nextId === lastId) {
+        throw new Error("Delivery pagination cursor did not advance.");
+      }
+      lastId = nextId;
     }
 
     // Sortera klientsidan efter arrival_date DESC (senaste först)
@@ -811,37 +815,6 @@ function ErstatningsCheckPage() {
     });
     return all;
   }
-
-  const refreshImportDates = async () => {
-    if (!activeStore?.id) return;
-    const allData = await fetchRecentDeliveringsData(
-      supabaseClient,
-      activeStore!.id,
-      30,
-    );
-    const unique = Array.from(
-      new Set(
-        (allData ?? [])
-          .filter((row: any) => row.arrival_date != null)
-          .map((row: any) => String(row.arrival_date)),
-      ),
-    );
-    setImportDates(unique);
-  };
-
-  useEffect(() => {
-    if (!activeStore?.id) return;
-    void (async () => {
-      void refreshImportDates();
-    })();
-  }, [activeStore?.id]);
-
-  // When statistics period changes, reload shelf life data (full dataset, no time window).
-  // This ensures statistics tab always has complete delivery history.
-  useEffect(() => {
-    if (!activeStore?.id) return;
-    void loadShelfLifeData();
-  }, [statisticsPeriod, activeStore?.id, statisticsCustomFrom, statisticsCustomTo]);
 
   const reclaimedProductCount = new Set(
     reclamations.map((reclamation) => reclamation.sap_article_id),
@@ -1132,8 +1105,6 @@ function ErstatningsCheckPage() {
       await loadShelfLifeData();
       invalidateProductsCache();
       setStep("shelf-life");
-      void refreshImportDates();
-
       setImportSuccess(
         `Matchade ${results.filter((r) => r.product).length} produkter. Skapade ${newProducts.length} nya.`,
       );
@@ -1204,9 +1175,18 @@ function ErstatningsCheckPage() {
       const [productsData, masterData, deliveriesData] = await Promise.all([
         getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
         getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
-        // Använd tidsbegränsad hämtning för att undvika timeout
         fetchRecentDeliveringsData(supabaseClient, activeStore!.id),
       ]);
+
+      setImportDates(
+        Array.from(
+          new Set(
+            (deliveriesData ?? [])
+              .filter((row: any) => row.arrival_date != null)
+              .map((row: any) => String(row.arrival_date)),
+          ),
+        ),
+      );
 
       // Filter masterData to only articles that exist in this store's products
       const activeSapArticleIds = new Set((productsData ?? []).map((p: any) => p.sap_article_id).filter(Boolean));
