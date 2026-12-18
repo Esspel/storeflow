@@ -1681,43 +1681,6 @@ function ErstatningsCheckPage() {
       }
     }
 
-    // Build a global per-article SAP site map so each article is fetched from
-    // the SAP site of the store it actually belongs to (all stores, not just
-    // the active one). Fall back to the active store's site when unknown.
-    const articleToSiteId = new Map<string, string>();
-    for (const p of existingProducts ?? []) {
-      if (p.sap_article_id && p.store_id && p.store_id !== activeStore!.id) {
-        articleToSiteId.set(p.sap_article_id, p.store_id);
-      } else if (p.sap_article_id && p.store_id === activeStore!.id) {
-        articleToSiteId.set(p.sap_article_id, activeStore!.sap_site_id ?? activeStore!.id);
-      }
-    }
-    // Resolve any store_id values to their sap_site_id via the stores table.
-    const distinctStoreIds = Array.from(
-      new Set(
-        [...articleToSiteId.values()].filter(
-          (v) => v !== activeStore!.id && v !== activeStore!.sap_site_id,
-        ),
-      ),
-    );
-    if (distinctStoreIds.length > 0) {
-      const storeSiteById = new Map<string, string>();
-      for (const storeChunk of chunk(distinctStoreIds, 100)) {
-        const { data: storeRows, error: storeError } = await supabase
-          .from("stores")
-          .select("id, sap_site_id")
-          .in("id", storeChunk);
-        if (storeError) throw storeError;
-        for (const s of storeRows ?? []) {
-          if (s.id) storeSiteById.set(s.id, s.sap_site_id ?? s.id);
-        }
-      }
-      for (const [articleId, target] of articleToSiteId) {
-        const resolved = storeSiteById.get(target);
-        if (resolved) articleToSiteId.set(articleId, resolved);
-      }
-    }
-
     // Bounded-concurrency fetch
     const CONCURRENCY = 6;
     const fetchResults = await runWithConcurrencySettled(
@@ -1728,7 +1691,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -1796,7 +1759,7 @@ function ErstatningsCheckPage() {
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
               : await fetchSapProductData(
-                  articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
+                  activeStore!.sap_site_id ?? activeStore!.id,
                   sapArticleId,
                 )
                   .then((data) =>
@@ -2212,42 +2175,6 @@ function ErstatningsCheckPage() {
       }
     }
 
-    // Build a global per-article SAP site map so each article is fetched from
-    // the SAP site of the store it actually belongs to (all stores, not just
-    // the active one). Fall back to the active store's site when unknown.
-    const articleToSiteId = new Map<string, string>();
-    for (const p of existingProducts ?? []) {
-      if (p.sap_article_id && p.store_id && p.store_id !== activeStore!.id) {
-        articleToSiteId.set(p.sap_article_id, p.store_id);
-      } else if (p.sap_article_id && p.store_id === activeStore!.id) {
-        articleToSiteId.set(p.sap_article_id, activeStore!.sap_site_id ?? activeStore!.id);
-      }
-    }
-    const distinctStoreIds = Array.from(
-      new Set(
-        [...articleToSiteId.values()].filter(
-          (v) => v !== activeStore!.id && v !== activeStore!.sap_site_id,
-        ),
-      ),
-    );
-    if (distinctStoreIds.length > 0) {
-      const storeSiteById = new Map<string, string>();
-      for (const storeChunk of chunk(distinctStoreIds, 100)) {
-        const { data: storeRows, error: storeError } = await supabase
-          .from("stores")
-          .select("id, sap_site_id")
-          .in("id", storeChunk);
-        if (storeError) throw storeError;
-        for (const s of storeRows ?? []) {
-          if (s.id) storeSiteById.set(s.id, s.sap_site_id ?? s.id);
-        }
-      }
-      for (const [articleId, target] of articleToSiteId) {
-        const resolved = storeSiteById.get(target);
-        if (resolved) articleToSiteId.set(articleId, resolved);
-      }
-    }
-
     // Bounded-concurrency fetch: avoids flooding the Chrome Extension message
     // port (or the browser connection pool) with thousands of simultaneous
     // requests, which previously caused timeouts and mass failures.
@@ -2260,7 +2187,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -2328,7 +2255,7 @@ function ErstatningsCheckPage() {
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
               : await fetchSapProductData(
-                  articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id,
+                  activeStore!.sap_site_id ?? activeStore!.id,
                   sapArticleId,
                 )
                   .then((data) =>
