@@ -6,7 +6,7 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth-context";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   LayoutDashboard,
   Upload,
@@ -54,8 +54,11 @@ import { localDateStr } from "@/lib/task-utils";
 import { supabase } from "@/lib/supabase";
 import {
   mergeReplacementStatisticsRows,
+  readReplacementPageCache,
   readReplacementStatisticsCache,
+  writeReplacementPageCache,
   writeReplacementStatisticsCache,
+  type ReplacementPageCache,
   type ReplacementStatisticsCache,
   type ReplacementStatisticsSignature,
   type ReplacementStatisticsTableCache,
@@ -434,8 +437,11 @@ async function fetchAllRows(
 
     all.push(...data);
     if (data.length < batchSize) break;
-    lastId = String((data[data.length - 1] as any)[idColumn]);
-    if (!isValidUuid(lastId)) lastId = null;
+    const nextId = (data[data.length - 1] as any)[idColumn];
+    if (!isValidUuid(nextId) || nextId === lastId) {
+      throw new Error(`${table} pagination cursor is missing or did not advance.`);
+    }
+    lastId = nextId;
   }
 
   // Sortera klientsidan (Postgres-semantik: ASC = nulls sist, DESC = nulls först)
@@ -453,6 +459,17 @@ async function fetchAllRows(
     });
   }
   return all;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error("Timeout")), timeoutMs);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+  });
 }
 
 interface FilterDropdownProps {
@@ -570,9 +587,9 @@ function ErstatningsCheckPage() {
   const [shelfLifeCacheStore, setShelfLifeCacheStore] = useState<string | null>(null);
   const [shelfLifeCacheVersion, setShelfLifeCacheVersion] = useState(0);
 
-  async function getProductsData(storeId: string, columns: string) {
+  async function getProductsData(storeId: string, columns: string, forceRefresh = false) {
     const cacheKey = `${storeId}:${columns}:${productsCacheVersion}`;
-    if (productsCache && productsCacheStore === cacheKey) {
+    if (!forceRefresh && productsCache && productsCacheStore === cacheKey) {
       return productsCache;
     }
     const data = await fetchAllRows(supabase, "products", columns, [
@@ -591,9 +608,9 @@ function ErstatningsCheckPage() {
     return result;
   }
 
-  async function getShelfLifeData(storeId: string, columns: string) {
+  async function getShelfLifeData(storeId: string, columns: string, forceRefresh = false) {
     const cacheKey = `${storeId}:${columns}:${shelfLifeCacheVersion}`;
-    if (shelfLifeCache && shelfLifeCacheStore === cacheKey) {
+    if (!forceRefresh && shelfLifeCache && shelfLifeCacheStore === cacheKey) {
       return shelfLifeCache;
     }
     const data = await fetchAllRows(
@@ -721,8 +738,10 @@ function ErstatningsCheckPage() {
     errorMessage?: string;
     remaining: number;
     visible: boolean;
+    isPreparing: boolean;
   } | null>(null);
   const [sapFetchDialogOpen, setSapFetchDialogOpen] = useState(false);
+  const sapFetchIntervalRef = useRef<(() => void) | null>(null);
   // Filter state for shelf life data (#6)
   const [shelfLifeStatusFilter, setShelfLifeStatusFilter] = useState<string[]>([]);
   const [brandFilter, setBrandFilter] = useState<string[]>([]);
@@ -768,23 +787,67 @@ function ErstatningsCheckPage() {
 
   const supabaseClient = supabase;
 
-  useEffect(() => {
-    if (!activeStore?.id) return;
-    void (async () => {
-      const [localData, globalData] = await Promise.all([
-        supabaseClient
-          .from("store_hidden_categories")
-          .select("category")
-          .eq("store_id", activeStore!.id)
-          .eq("is_hidden", true),
-        supabaseClient.from("global_hidden_categories").select("category").eq("is_hidden", true),
-      ]);
-      if (localData.data)
-        setHiddenCategories(localData.data.map((row: any) => String(row.category)));
-      if (globalData.data)
-        setGlobalHiddenCategories(globalData.data.map((row: any) => String(row.category)));
-    })();
-  }, [activeStore?.id]);
+  function beginSapFetch() {
+    setIsLoading(true);
+    setSapFetchDialogOpen(true);
+    setSapFetchStatus({
+      total: 0,
+      fetched: 0,
+      withShelfLife: 0,
+      withoutShelfLife: 0,
+      errorCount: 0,
+      remaining: 0,
+      visible: true,
+      isPreparing: true,
+    });
+  }
+
+  function clearSapFetchInterval() {
+    sapFetchIntervalRef.current?.();
+    sapFetchIntervalRef.current = null;
+  }
+
+  function failSapFetch(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    clearSapFetchInterval();
+    setIsLoading(false);
+    setSapFetchDialogOpen(true);
+    setSapFetchStatus((previous) => ({
+      total: previous?.total ?? 0,
+      fetched: previous?.fetched ?? 0,
+      withShelfLife: previous?.withShelfLife ?? 0,
+      withoutShelfLife: previous?.withoutShelfLife ?? 0,
+      errorCount: Math.max(previous?.errorCount ?? 0, 1),
+      errorMessage: message,
+      remaining: 0,
+      visible: true,
+      isPreparing: false,
+    }));
+    toast.error(`SAP-hämtningen misslyckades: ${message}`);
+  }
+
+  async function persistShelfLifeCacheUpdates(updates: Record<string, unknown>[]) {
+    if (!user?.id || !activeStore?.id || updates.length === 0) return;
+    const cached = await readReplacementPageCache(user.id, activeStore.id);
+    if (!cached) return;
+
+    const shelfLifeByArticle = new Map(
+      cached.shelfLife.map((row) => [String(row.sap_article_id), row]),
+    );
+    for (const update of updates) {
+      const sapArticleId = String(update.sap_article_id ?? "");
+      if (!sapArticleId) continue;
+      shelfLifeByArticle.set(sapArticleId, {
+        ...shelfLifeByArticle.get(sapArticleId),
+        ...update,
+      });
+    }
+
+    await writeReplacementPageCache(user.id, activeStore.id, {
+      ...cached,
+      shelfLife: Array.from(shelfLifeByArticle.values()),
+    });
+  }
 
   // Hjälpfunktion för att hämta leveranser.
   // Använder keyset-paginering på id (se fetchAllRows) för att undvika statement timeout.
@@ -988,22 +1051,24 @@ function ErstatningsCheckPage() {
     const ids = Array.from(importedSapArticleIds);
     setIsLoading(true);
     try {
-      await supabase
+      const { error: deliveryDeleteError } = await supabase
         .from("store_product_deliveries")
         .delete()
         .eq("store_id", activeStore!.id)
         .in("sap_article_id", ids);
-      await supabase
+      if (deliveryDeleteError) throw deliveryDeleteError;
+      const { error: productDeleteError } = await supabase
         .from("products")
         .delete()
         .eq("store_id", activeStore!.id)
         .in("sap_article_id", ids);
+      if (productDeleteError) throw productDeleteError;
       setImportedSapArticleIds(new Set());
       setDeliveryNotes([]);
       setMatchResults([]);
       setImportSuccess(null);
-      await loadShelfLifeData();
       invalidateProductsCache();
+      await loadShelfLifeData();
       toast.success(`Ångrade uppladdning av ${ids.length} artiklar.`);
     } catch (error) {
       console.error("Undo import error:", error);
@@ -1146,57 +1211,129 @@ function ErstatningsCheckPage() {
       .catch((error) => console.error("Error loading reclamations:", error));
   }, [step, activeStore?.id]);
 
-  // Auto-load reclamations on page mount
-  useEffect(() => {
-    if (!activeStore?.id) return;
-    fetchAllRows(supabase, "reclamations", "*", {
-      column: "store_id",
-      value: activeStore!.id,
-    })
-      .then((data) => setReclamations(data as Reclamation[]))
-      .catch((error) => console.error("Error loading reclamations:", error));
-  }, [activeStore?.id]);
-
-  useEffect(() => {
-    if (!activeStore?.id) return;
-    void (async () => {
-      try {
-        await Promise.race([
-          Promise.all([
-            loadShelfLifeData(),
-            loadCategoryMappings(),
-            loadReclamationStatuses(),
-            (async () => {
-              const { count } = await supabase
-                .from("products")
-                .select("id", { count: "exact", head: true })
-                .eq("store_id", activeStore!.id)
-                .eq("is_active", true);
-              const productCount = count ?? 0;
-              setTotalProductCount(productCount);
-              return productCount;
-            })(),
-          ]),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 120000)),
-        ]);
-        setIsInitialLoading(false);
-      } catch (error) {
-        console.error("Initial data load failed:", error);
-        // Ensure loading state is cleared even if there's an error
-        setIsInitialLoading(false);
-      }
-    })();
-  }, [activeStore?.id]);
-
-  // Load shelf life data
-  async function loadShelfLifeData(days: number = 30) {
+  async function loadPageData(forceRefresh = false) {
+    if (!activeStore?.id || !user?.id) return;
+    const storeId = activeStore.id;
+    const userId = user.id;
     setIsLoading(true);
     try {
-      const [productsData, masterData, deliveriesData] = await Promise.all([
-        getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
-        getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
-        fetchRecentDeliveringsData(supabaseClient, activeStore!.id),
-      ]);
+      const cached = forceRefresh ? null : await readReplacementPageCache(userId, storeId);
+      if (cached) {
+        await loadShelfLifeData(30, cached);
+        setReclamations(cached.reclamations as Reclamation[]);
+        setReclamationStatuses(createReclamationStatusMap(cached.reclamations));
+        setCategoryMappings(cached.categoryMappings as DeliveryCategoryMapping[]);
+        setDeliveryCategories(cached.deliveryCategories);
+        setHiddenCategories(cached.hiddenCategories);
+        setGlobalHiddenCategories(cached.globalHiddenCategories);
+        setTotalProductCount(cached.totalProductCount);
+        return;
+      }
+
+      const [
+        products,
+        shelfLife,
+        deliveries,
+        reclamationsData,
+        mappings,
+        hidden,
+        globalHidden,
+        productCountResult,
+      ] = await withTimeout(Promise.all([
+        getProductsData(storeId, "id, sap_article_id, name, brand, category", forceRefresh),
+        getShelfLifeData(
+          storeId,
+          "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
+          forceRefresh,
+        ),
+        fetchRecentDeliveringsData(supabaseClient, storeId),
+        fetchAllRows(supabase, "reclamations", "*", {
+          column: "store_id",
+          value: storeId,
+        }),
+        loadCategoryMappings(),
+        supabase
+          .from("store_hidden_categories")
+          .select("category")
+          .eq("store_id", storeId)
+          .eq("is_hidden", true),
+        supabase.from("global_hidden_categories").select("category").eq("is_hidden", true),
+        supabase
+          .from("products")
+          .select("id", { count: "exact", head: true })
+          .eq("store_id", storeId)
+          .eq("is_active", true),
+      ]), 120_000);
+      if (hidden.error) throw hidden.error;
+      if (globalHidden.error) throw globalHidden.error;
+      if (productCountResult.error) throw productCountResult.error;
+
+      const snapshot: ReplacementPageCache = {
+        products,
+        shelfLife,
+        deliveries,
+        reclamations: reclamationsData,
+        categoryMappings: mappings.categoryMappings,
+        deliveryCategories: mappings.deliveryCategories,
+        hiddenCategories: (hidden.data ?? []).map((row) => String(row.category)),
+        globalHiddenCategories: (globalHidden.data ?? []).map((row) => String(row.category)),
+        totalProductCount: productCountResult.count ?? 0,
+      };
+      await loadShelfLifeData(30, snapshot);
+      setReclamations(snapshot.reclamations as Reclamation[]);
+      setReclamationStatuses(createReclamationStatusMap(snapshot.reclamations));
+      setCategoryMappings(snapshot.categoryMappings as DeliveryCategoryMapping[]);
+      setDeliveryCategories(snapshot.deliveryCategories);
+      setHiddenCategories(snapshot.hiddenCategories);
+      setGlobalHiddenCategories(snapshot.globalHiddenCategories);
+      setTotalProductCount(snapshot.totalProductCount);
+      await writeReplacementPageCache(userId, storeId, snapshot);
+    } catch (error) {
+      console.error("Initial data load failed:", error);
+      setImportError("Kunde inte ladda ersättningskontrollens data.");
+    } finally {
+      setIsLoading(false);
+      setIsInitialLoading(false);
+    }
+  }
+
+  function createReclamationStatusMap(rows: Record<string, any>[]) {
+    const map = new Map<string, string>();
+    for (const row of rows) {
+      if (!map.has(row.sap_article_id)) {
+        map.set(
+          row.sap_article_id,
+          row.status === "Ej skickad" ? "Granskas av butikssupporten" : row.status,
+        );
+      }
+    }
+    return map;
+  }
+
+  // Reload only when the authenticated user or active store changes.
+  useEffect(() => {
+    if (!activeStore?.id || !user?.id) return;
+    void (async () => {
+      await loadPageData();
+    })();
+    // Load only when the authenticated user or active store changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStore?.id, user?.id]);
+
+  // Load shelf life data
+  async function loadShelfLifeData(
+    days: number = 30,
+    cachedData?: Pick<ReplacementPageCache, "products" | "shelfLife" | "deliveries">,
+  ) {
+    setIsLoading(true);
+    try {
+      const [productsData, masterData, deliveriesData] = cachedData
+        ? [cachedData.products, cachedData.shelfLife, cachedData.deliveries]
+        : await Promise.all([
+            getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
+            getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
+            fetchRecentDeliveringsData(supabaseClient, activeStore!.id),
+          ]);
 
       setImportDates(
         Array.from(
@@ -1355,37 +1492,24 @@ function ErstatningsCheckPage() {
           })
           .map((stat: DeliveryStatistic) => stat),
       );
+      if (!cachedData && user?.id && activeStore?.id) {
+        const pageCache = await readReplacementPageCache(user.id, activeStore.id);
+        if (pageCache) {
+          await writeReplacementPageCache(user.id, activeStore.id, {
+            ...pageCache,
+            products: productsData,
+            shelfLife: masterData,
+            deliveries: deliveriesData,
+          });
+        }
+      }
+      return { products: productsData, shelfLife: masterData, deliveries: deliveriesData };
     } catch (error) {
       console.error("Error loading shelf life:", error);
       setImportError("Kunde inte ladda hållbarhetsdata.");
+      return null;
     } finally {
       setIsLoading(false);
-    }
-  }
-
-  async function loadReclamationStatuses() {
-    if (!activeStore?.id) return;
-    try {
-      const data = await fetchAllRows(
-        supabase,
-        "reclamations",
-        "sap_article_id, status, arrival_date, delivery_number",
-        { column: "store_id", value: activeStore!.id },
-      );
-      const map = new Map<string, string>();
-      for (const row of data ?? []) {
-        const existing = map.get(row.sap_article_id);
-        if (!existing) {
-          // Normalize legacy "Ej skickad" status to current "Granskas av butikssupporten"
-          map.set(
-            row.sap_article_id,
-            row.status === "Ej skickad" ? "Granskas av butikssupporten" : row.status,
-          );
-        }
-      }
-      setReclamationStatuses(map);
-    } catch (error) {
-      console.error("Error loading reclamations:", error);
     }
   }
 
@@ -1396,6 +1520,7 @@ function ErstatningsCheckPage() {
       return;
     }
 
+    beginSapFetch();
     const useProxy = sapExtensionInstalled;
 
     // Fetch all articles from product_shelf_life with sap_data_missing = true
@@ -1408,7 +1533,7 @@ function ErstatningsCheckPage() {
     while (hasMore) {
       let query = supabase
         .from("product_shelf_life")
-        .select("sap_article_id, shelf_lifetime_days, next_sap_check")
+        .select("id, sap_article_id, shelf_lifetime_days, next_sap_check")
         .eq("sap_data_missing", true)
         .order("id", { ascending: true });
       if (lastId !== null) query = query.gt("id", lastId);
@@ -1417,14 +1542,19 @@ function ErstatningsCheckPage() {
       const { data: pageData, error: pageError } = await query;
       if (pageError) {
         console.error("Error fetching missing SAP articles:", pageError);
-        toast.error("Kunde inte hämta artiklar med saknad SAP-data.");
+        failSapFetch(pageError);
         return;
       }
       if (!pageData || pageData.length === 0) {
         hasMore = false;
       } else {
         allMissingSapData.push(...pageData);
-        lastId = String((pageData[pageData.length - 1] as any).id);
+        const nextId = pageData[pageData.length - 1].id;
+        if (!isValidUuid(nextId) || nextId === lastId) {
+          failSapFetch(new Error("Pagineringen av SAP-artiklar gick inte vidare."));
+          return;
+        }
+        lastId = nextId;
         if (pageData.length < PAGE_SIZE) {
           hasMore = false;
         }
@@ -1433,6 +1563,8 @@ function ErstatningsCheckPage() {
     const missingSapData = allMissingSapData;
 
     if (!missingSapData || missingSapData.length === 0) {
+      setIsLoading(false);
+      setSapFetchDialogOpen(false);
       toast.info("Inga artiklar med SAKNAS I SAP hittades.");
       return;
     }
@@ -1448,16 +1580,16 @@ function ErstatningsCheckPage() {
       const extensionReady = await ensureExtensionReady(10, 500);
       if (!extensionReady) {
         console.error("[fetchMissingSapArticles] Chrome Extension not ready after retries");
-        toast.error(
-          "Chrome Extension är inte redo. Kontrollera att 'Intern Proxy Bridge' är installerat och aktiverat.",
+        failSapFetch(
+          new Error(
+            "Chrome Extension är inte redo. Kontrollera att 'Intern Proxy Bridge' är installerat och aktiverat.",
+          ),
         );
         return;
       }
       console.log("[fetchMissingSapArticles] Chrome Extension is ready");
     }
 
-    setIsLoading(true);
-    setSapFetchDialogOpen(true);
     let successCount = 0;
     let errorCount = 0;
     let missingInSapCount = 0;
@@ -1471,9 +1603,10 @@ function ErstatningsCheckPage() {
       errorCount: 0,
       remaining: total,
       visible: true,
+      isPreparing: false,
     });
 
-    const statusInterval = setInterval(() => {
+    const statusInterval = window.setInterval(() => {
       const total = uniqueArticles.length;
       const fetched = successCount + errorCount;
       const withShelfLife = successCount;
@@ -1487,8 +1620,10 @@ function ErstatningsCheckPage() {
         errorCount,
         remaining,
         visible: true,
+        isPreparing: false,
       });
     }, 2000);
+    sapFetchIntervalRef.current = () => window.clearInterval(statusInterval);
 
     // Förbered produkttabellen ( EAN-check) — hämta alla produkter som matchar
     // artiklarna vi ska hämta, så att vi tidigt kan se om artikeln redan har
@@ -1716,8 +1851,20 @@ function ErstatningsCheckPage() {
       // Check for unauthorized error - stop all processing
       if (type === "unexpected_error" && result.value.error === "UNAUTHORIZED") {
         clearInterval(statusInterval);
+        sapFetchIntervalRef.current = null;
         setIsLoading(false);
-        // Popup stays open — user dismisses manually via Dölj button
+        setSapFetchStatus((previous) =>
+          previous
+            ? {
+                ...previous,
+                errorCount: Math.max(previous.errorCount, 1),
+                errorMessage:
+                  "SAP-autentisering misslyckades (401). Logga in i SAP igen eller kontakta administratör.",
+                remaining: 0,
+                isPreparing: false,
+              }
+            : previous,
+        );
         return;
       }
 
@@ -1805,8 +1952,11 @@ function ErstatningsCheckPage() {
     }
 
     clearInterval(statusInterval);
+    sapFetchIntervalRef.current = null;
 
     // Batch upsert shelf life records
+    const writeErrorDetails: string[] = [];
+    const savedShelfLifeRows: Record<string, unknown>[] = [];
     if (shelfLifeUpserts.length > 0) {
       for (let i = 0; i < shelfLifeUpserts.length; i += UPSERT_BATCH_SIZE) {
         const batch = shelfLifeUpserts.slice(i, i + UPSERT_BATCH_SIZE);
@@ -1816,6 +1966,9 @@ function ErstatningsCheckPage() {
         if (error) {
           console.error("Error upserting shelf life:", error);
           toast.error("Kunde inte spara hållbarhetsdata.");
+          writeErrorDetails.push(error.message);
+        } else {
+          savedShelfLifeRows.push(...batch);
         }
       }
     }
@@ -1830,21 +1983,44 @@ function ErstatningsCheckPage() {
           .eq("store_id", activeStore!.id);
         if (error) {
           console.error("Error updating EAN:", error);
+          writeErrorDetails.push(error.message);
         }
       }
     }
 
+    await persistShelfLifeCacheUpdates(savedShelfLifeRows);
+
     setIsLoading(false);
     // Popup never auto-closes — user dismisses manually via Dölj button
     if (errorCount > 0) {
+      const firstFailedResult = fetchResults.find(
+        (result) => result.status === "fulfilled" && result.value.success !== true,
+      );
+      const errorDetail =
+        firstFailedResult?.status === "fulfilled" && firstFailedResult.value.error
+          ? `: ${firstFailedResult.value.error}`
+          : "";
       setSapFetchStatus((prev) =>
         prev
           ? {
               ...prev,
               visible: true,
-              errorMessage: `${errorCount} artikel${errorCount === 1 ? "" : "lar"} misslyckades`,
+              errorMessage: `${errorCount} artikel${errorCount === 1 ? "" : "lar"} misslyckades${errorDetail}`,
             }
           : null,
+      );
+    }
+    if (writeErrorDetails.length > 0) {
+      setSapFetchStatus((previous) =>
+        previous
+          ? {
+              ...previous,
+              errorCount: previous.errorCount + writeErrorDetails.length,
+              errorMessage: [previous.errorMessage, ...writeErrorDetails.slice(0, 3)]
+                .filter(Boolean)
+                .join("; "),
+            }
+          : previous,
       );
     }
 
@@ -1865,6 +2041,7 @@ function ErstatningsCheckPage() {
       return;
     }
 
+    beginSapFetch();
     const useProxy = sapExtensionInstalled;
 
     const now = new Date();
@@ -1873,7 +2050,7 @@ function ErstatningsCheckPage() {
     const existingShelfLife = await fetchAllRows(
       supabase,
       "product_shelf_life",
-      "sap_article_id, shelf_lifetime_days, next_sap_check, sap_data_missing",
+      "id, sap_article_id, shelf_lifetime_days, next_sap_check, sap_data_missing",
     );
 
     const existingMap = new Map(
@@ -1930,6 +2107,8 @@ function ErstatningsCheckPage() {
     }
 
     if (prioritizedEligible.length === 0) {
+      setIsLoading(false);
+      setSapFetchDialogOpen(false);
       toast.info("Inga artiklar att uppdatera från SAP just nu.");
       return;
     }
@@ -1940,17 +2119,16 @@ function ErstatningsCheckPage() {
       const extensionReady = await ensureExtensionReady(10, 500);
       if (!extensionReady) {
         console.error("[importShelfLifeFromSap] Chrome Extension not ready after retries");
-        toast.error(
-          "Chrome Extension är inte redo. Kontrollera att 'Intern Proxy Bridge' är installerat och aktiverat.",
+        failSapFetch(
+          new Error(
+            "Chrome Extension är inte redo. Kontrollera att 'Intern Proxy Bridge' är installerat och aktiverat.",
+          ),
         );
-        setIsLoading(false);
         return;
       }
       console.log("[importShelfLifeFromSap] Chrome Extension is ready");
     }
 
-    setIsLoading(true);
-    setSapFetchDialogOpen(true);
     let successCount = 0;
     let errorCount = 0;
     let firstTimeCount = 0;
@@ -1958,7 +2136,7 @@ function ErstatningsCheckPage() {
     let missingInSapCount = 0;
 
     // Uppdateringsintervall för popup (istället för console-logg)
-    const statusInterval = setInterval(() => {
+    const statusInterval = window.setInterval(() => {
       const total = prioritizedEligible.length;
       const fetched = successCount + errorCount;
       const withShelfLife = successCount;
@@ -1972,8 +2150,10 @@ function ErstatningsCheckPage() {
         errorCount,
         remaining,
         visible: true,
+        isPreparing: false,
       });
     }, 2000);
+    sapFetchIntervalRef.current = () => window.clearInterval(statusInterval);
     const total = prioritizedEligible.length;
     const fetched = successCount + errorCount;
     const withShelfLife = successCount;
@@ -1987,6 +2167,7 @@ function ErstatningsCheckPage() {
       errorCount,
       remaining,
       visible: true,
+      isPreparing: false,
     });
 
     // Förbered produkttabellen ( EAN-check) — hämta alla produkter som matchar
@@ -2210,8 +2391,20 @@ function ErstatningsCheckPage() {
       // Check for unauthorized error - stop all processing
       if (type === "unexpected_error" && result.value.error === "UNAUTHORIZED") {
         clearInterval(statusInterval);
+        sapFetchIntervalRef.current = null;
         setIsLoading(false);
-        // Popup stays open — user dismisses manually via Dölj button
+        setSapFetchStatus((previous) =>
+          previous
+            ? {
+                ...previous,
+                errorCount: Math.max(previous.errorCount, 1),
+                errorMessage:
+                  "SAP-autentisering misslyckades (401). Logga in i SAP igen eller kontakta administratör.",
+                remaining: 0,
+                isPreparing: false,
+              }
+            : previous,
+        );
         return;
       }
 
@@ -2330,12 +2523,14 @@ function ErstatningsCheckPage() {
     }
 
     // Batched writes — much fewer round-trips than one-per-article.
+    const writeErrorDetails: string[] = [];
     for (const batch of chunk(shelfLifeUpserts, UPSERT_BATCH_SIZE)) {
       const { error: upsertError } = await supabase
         .from("product_shelf_life")
         .upsert(batch, { onConflict: "sap_article_id" });
       if (upsertError) {
         console.error("Error upserting shelf life batch:", upsertError);
+        writeErrorDetails.push(upsertError.message);
       }
     }
 
@@ -2362,6 +2557,7 @@ function ErstatningsCheckPage() {
           .eq("store_id", activeStore!.id);
         if (eanError) {
           console.error("Error updating EAN:", eanError);
+          writeErrorDetails.push(eanError.message);
         }
       }
     }
@@ -2373,16 +2569,37 @@ function ErstatningsCheckPage() {
     }
 
     clearInterval(statusInterval);
+    sapFetchIntervalRef.current = null;
     // Popup never auto-closes — user dismisses manually via Dölj button
     if (errorCount > 0) {
+      const firstFailedResult = fetchResults.find(
+        (result) => result.status === "fulfilled" && result.value.success !== true,
+      );
+      const errorDetail =
+        firstFailedResult?.status === "fulfilled" && firstFailedResult.value.error
+          ? `: ${firstFailedResult.value.error}`
+          : "";
       setSapFetchStatus((prev) =>
         prev
           ? {
               ...prev,
               visible: true,
-              errorMessage: `${errorCount} artikel${errorCount === 1 ? "" : "lar"} misslyckades`,
+              errorMessage: `${errorCount} artikel${errorCount === 1 ? "" : "lar"} misslyckades${errorDetail}`,
             }
           : null,
+      );
+    }
+    if (writeErrorDetails.length > 0) {
+      setSapFetchStatus((previous) =>
+        previous
+          ? {
+              ...previous,
+              errorCount: previous.errorCount + writeErrorDetails.length,
+              errorMessage: [previous.errorMessage, ...writeErrorDetails.slice(0, 3)]
+                .filter(Boolean)
+                .join("; "),
+            }
+          : previous,
       );
     }
 
@@ -2472,6 +2689,7 @@ function ErstatningsCheckPage() {
     }
     merged.sort((a, b) => a.localeCompare(b, "sv"));
     setDeliveryCategories(merged);
+    return { categoryMappings: mappings, deliveryCategories: merged };
   };
 
   const saveCategoryMapping = async (category: string, flow: DeliveryFlow) => {
@@ -2582,32 +2800,40 @@ function ErstatningsCheckPage() {
     if (user!.role !== "admin") return;
     setIsLoading(true);
     try {
-      const { data: testProducts } = await supabase
+      const { data: testProducts, error: productsError } = await supabase
         .from("products")
         .select("sap_article_id")
         .eq("store_id", activeStore!.id)
         .like("sap_article_id", "TEST-%");
+      if (productsError) throw productsError;
       const testSapIds = (testProducts ?? []).map((p: any) => p.sap_article_id);
       if (testSapIds.length === 0) {
         toast.info("Ingen testdata hittades.");
         return;
       }
-      await supabase
+      const { error: reclamationsError } = await supabase
         .from("reclamations")
         .delete()
         .eq("store_id", activeStore!.id)
         .in("sap_article_id", testSapIds);
-      await supabase
+      if (reclamationsError) throw reclamationsError;
+      const { error: deliveriesError } = await supabase
         .from("store_product_deliveries")
         .delete()
         .eq("store_id", activeStore!.id)
         .in("sap_article_id", testSapIds);
-      await supabase.from("product_shelf_life").delete().in("sap_article_id", testSapIds);
-      await supabase
+      if (deliveriesError) throw deliveriesError;
+      const { error: shelfLifeError } = await supabase
+        .from("product_shelf_life")
+        .delete()
+        .in("sap_article_id", testSapIds);
+      if (shelfLifeError) throw shelfLifeError;
+      const { error: productsDeleteError } = await supabase
         .from("products")
         .delete()
         .eq("store_id", activeStore!.id)
         .in("sap_article_id", testSapIds);
+      if (productsDeleteError) throw productsDeleteError;
       setTestFixtureSapId(null);
       await loadShelfLifeData();
       setReclamations((current) =>
@@ -3151,9 +3377,10 @@ function ErstatningsCheckPage() {
           }));
 
         if (newProducts.length > 0) {
-          await supabase
+          const { error: newProductError } = await supabase
             .from("products")
             .upsert(newProducts, { onConflict: "store_id,sap_article_id" });
+          if (newProductError) throw newProductError;
         }
 
         // Nu infoga leveransrader för denna batch (en insert + en upsert)
@@ -3161,7 +3388,7 @@ function ErstatningsCheckPage() {
         nextSapCheckDate.setDate(nextSapCheckDate.getDate() + 14);
         const nextSapCheck = nextSapCheckDate.toISOString();
         const nowIso = new Date().toISOString();
-        await supabase.from("store_product_deliveries").insert(
+        const { error: deliveryError } = await supabase.from("store_product_deliveries").insert(
           batch.map((u) => ({
             sap_article_id: u.id,
             store_id: activeStore!.id,
@@ -3173,7 +3400,8 @@ function ErstatningsCheckPage() {
             updated_at: nowIso,
           })),
         );
-        await supabase.from("product_shelf_life").upsert(
+        if (deliveryError) throw deliveryError;
+        const { error: shelfLifeError } = await supabase.from("product_shelf_life").upsert(
           batch.map((u) => ({
             store_id: activeStore!.id,
             sap_article_id: u.id,
@@ -3184,8 +3412,10 @@ function ErstatningsCheckPage() {
           })),
           { onConflict: "sap_article_id" },
         );
+        if (shelfLifeError) throw shelfLifeError;
       }
-    } catch (e) {
+    } catch (error) {
+      console.error("Error saving weekly shelf-life data:", error);
       toast.error("Kunde inte spara hållbarhetsdata.");
     } finally {
       setIsLoading(false);
@@ -3853,7 +4083,7 @@ function ErstatningsCheckPage() {
 
       if (inLocalScope && inGlobalScope) {
         // Category is in both scopes - remove from both
-        await supabase.from("store_hidden_categories").upsert(
+        const { error: localError } = await supabase.from("store_hidden_categories").upsert(
           {
             store_id: activeStore!.id,
             category,
@@ -3862,12 +4092,14 @@ function ErstatningsCheckPage() {
           },
           { onConflict: "store_id,category" },
         );
-        await supabase
+        if (localError) throw localError;
+        const { error: globalError } = await supabase
           .from("global_hidden_categories")
           .upsert(
             { category, is_hidden: false, updated_at: new Date().toISOString() },
             { onConflict: "category" },
           );
+        if (globalError) throw globalError;
         setHiddenCategories((current) =>
           current.filter((c) => c.toLowerCase() !== category.toLowerCase()),
         );
@@ -3876,7 +4108,7 @@ function ErstatningsCheckPage() {
         );
       } else if (inLocalScope) {
         // Remove from local scope only
-        await supabase.from("store_hidden_categories").upsert(
+        const { error } = await supabase.from("store_hidden_categories").upsert(
           {
             store_id: activeStore!.id,
             category,
@@ -3885,23 +4117,25 @@ function ErstatningsCheckPage() {
           },
           { onConflict: "store_id,category" },
         );
+        if (error) throw error;
         setHiddenCategories((current) =>
           current.filter((c) => c.toLowerCase() !== category.toLowerCase()),
         );
       } else if (inGlobalScope) {
         // Remove from global scope only
-        await supabase
+        const { error } = await supabase
           .from("global_hidden_categories")
           .upsert(
             { category, is_hidden: false, updated_at: new Date().toISOString() },
             { onConflict: "category" },
           );
+        if (error) throw error;
         setGlobalHiddenCategories((current) =>
           current.filter((c) => c.toLowerCase() !== category.toLowerCase()),
         );
       } else {
         // Category not in any scope - add to local scope (store-specific)
-        await supabase.from("store_hidden_categories").upsert(
+        const { error } = await supabase.from("store_hidden_categories").upsert(
           {
             store_id: activeStore!.id,
             category,
@@ -3910,6 +4144,7 @@ function ErstatningsCheckPage() {
           },
           { onConflict: "store_id,category" },
         );
+        if (error) throw error;
         setHiddenCategories((current) => [...current, category]);
       }
     } catch (error) {
@@ -4130,8 +4365,9 @@ function ErstatningsCheckPage() {
   const updateItemStatus = async (
     item: HanteringsItem,
     newStatus: "Väntande" | "Skickad" | "Löst" | "Nekad",
-  ) => {
-    if (!activeStore?.id) return;
+    showSuccessToast = true,
+  ): Promise<boolean> => {
+    if (!activeStore?.id) return false;
     try {
       const dbStatus: ReclamationStatus =
         newStatus === "Skickad" || newStatus === "Väntande"
@@ -4139,10 +4375,11 @@ function ErstatningsCheckPage() {
           : newStatus;
 
       if (item.reclamationId) {
-        await supabase
+        const { error } = await supabase
           .from("reclamations")
           .update({ status: dbStatus, updated_at: new Date().toISOString() })
           .eq("id", item.reclamationId);
+        if (error) throw error;
       } else {
         const { data, error: insertError } = await supabase
           .from("reclamations")
@@ -4163,7 +4400,7 @@ function ErstatningsCheckPage() {
         if (insertError) {
           if ((insertError as { code?: string }).code === "23505") {
             toast.info("Reklamationen finns redan för denna leverans.");
-            return;
+            return false;
           }
           throw insertError;
         }
@@ -4192,10 +4429,14 @@ function ErstatningsCheckPage() {
         ];
       });
       setReclamationStatuses((prev) => new Map(prev).set(item.sap_article_id, dbStatus));
-      toast.success(`Artikel ${item.sap_article_id} markerad som ${newStatus}.`);
+      if (showSuccessToast) {
+        toast.success(`Artikel ${item.sap_article_id} markerad som ${newStatus}.`);
+      }
+      return true;
     } catch (err) {
       console.error(err);
       toast.error("Kunde inte uppdatera status.");
+      return false;
     }
   };
 
@@ -4225,13 +4466,19 @@ function ErstatningsCheckPage() {
     XLSX.writeFile(workbook, `reklamationer_${new Date().toISOString().split("T")[0]}.xlsx`);
 
     // Auto mark exported rows as Skickade
-    for (const item of itemsToExport) {
-      void updateItemStatus(item, "Skickad");
-    }
-
-    toast.success(
-      `${itemsToExport.length} rader har exporterats till Excel och markerats som Skickade.`,
+    const statusUpdates = await Promise.all(
+      itemsToExport.map((item) => updateItemStatus(item, "Skickad", false)),
     );
+    const failedUpdates = statusUpdates.filter((success) => !success).length;
+    if (failedUpdates > 0) {
+      toast.error(
+        `Excel-filen exporterades, men ${failedUpdates} av ${itemsToExport.length} statusuppdateringar misslyckades.`,
+      );
+    } else {
+      toast.success(
+        `${itemsToExport.length} rader har exporterats till Excel och markerats som Skickade.`,
+      );
+    }
   };
 
   // Delete reclamation item from list
@@ -4239,7 +4486,8 @@ function ErstatningsCheckPage() {
     if (!activeStore?.id) return;
     try {
       if (item.reclamationId) {
-        await supabase.from("reclamations").delete().eq("id", item.reclamationId);
+        const { error } = await supabase.from("reclamations").delete().eq("id", item.reclamationId);
+        if (error) throw error;
       }
       setReclamations((prev) => prev.filter((r) => r.sap_article_id !== item.sap_article_id));
       setReclamationStatuses((prev) => {
@@ -4696,6 +4944,15 @@ function ErstatningsCheckPage() {
           <Settings size={16} />
           Koppla flöden
         </Button>
+        <Button
+          variant="outline"
+          onClick={() => void loadPageData(true)}
+          disabled={isLoading}
+          className="ml-auto flex items-center gap-2"
+        >
+          <RotateCcw size={16} />
+          Uppdatera data
+        </Button>
       </div>
 
       {/* Alerts */}
@@ -4755,10 +5012,20 @@ function ErstatningsCheckPage() {
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
               <DialogTitle>
-                {sapFetchStatus.remaining === 0 ? "Klar" : "Hämtar artiklar från SAP"}
+                {sapFetchStatus.isPreparing
+                  ? "Förbereder hämtning från SAP"
+                  : sapFetchStatus.errorCount > 0
+                    ? "Problem vid SAP-hämtning"
+                    : sapFetchStatus.remaining === 0
+                      ? "Klar"
+                      : "Hämtar artiklar från SAP"}
               </DialogTitle>
               <DialogDescription>
-                {sapFetchStatus.fetched} / {sapFetchStatus.total} artiklar hämtade
+                {sapFetchStatus.isPreparing
+                  ? "Läser in artiklar att kontrollera..."
+                  : sapFetchStatus.total === 0 && sapFetchStatus.errorCount > 0
+                    ? "Hämtningen kunde inte startas."
+                    : `${sapFetchStatus.fetched} / ${sapFetchStatus.total} artiklar hämtade`}
               </DialogDescription>
             </DialogHeader>
             {sapFetchStatus.errorCount > 0 && (
@@ -4769,18 +5036,26 @@ function ErstatningsCheckPage() {
                 </AlertDescription>
               </Alert>
             )}
-            {sapFetchStatus.remaining === 0 && sapFetchStatus.errorCount === 0 && (
-              <Alert>
-                <AlertDescription>
-                  Alla {sapFetchStatus.total} artiklar är hämtade.
-                </AlertDescription>
-              </Alert>
-            )}
+            {!sapFetchStatus.isPreparing &&
+              sapFetchStatus.total > 0 &&
+              sapFetchStatus.remaining === 0 &&
+              sapFetchStatus.errorCount === 0 && (
+                <Alert>
+                  <AlertDescription>
+                    Alla {sapFetchStatus.total} artiklar är hämtade.
+                  </AlertDescription>
+                </Alert>
+              )}
             <div className="space-y-3">
-              {sapFetchStatus.remaining > 0 ? (
+              {sapFetchStatus.isPreparing || sapFetchStatus.remaining > 0 ? (
                 <div className="flex items-center gap-2">
                   <Loader2 className="h-5 w-5 animate-spin text-coop-blue-500" />
                   <span className="text-sm text-coop-gray-700">Hämtar från SAP...</span>
+                </div>
+              ) : sapFetchStatus.errorCount > 0 ? (
+                <div className="flex items-center gap-2">
+                  <XCircle className="h-5 w-5 text-red-500" />
+                  <span className="text-sm text-red-600">Hämtningen misslyckades.</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -4817,10 +5092,7 @@ function ErstatningsCheckPage() {
               <Button
                 variant="outline"
                 onClick={() => setSapFetchDialogOpen(false)}
-                disabled={
-                  !sapFetchStatus?.remaining ||
-                  (sapFetchStatus.remaining === 0 && sapFetchStatus.errorCount === 0)
-                }
+                disabled={sapFetchStatus.isPreparing}
               >
                 Dölj
               </Button>
@@ -5257,7 +5529,7 @@ function ErstatningsCheckPage() {
                   variant="outline"
                   size="sm"
                   className="h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium"
-                  onClick={() => void importShelfLifeFromSap()}
+                  onClick={() => void importShelfLifeFromSap().catch(failSapFetch)}
                   disabled={isLoading}
                 >
                   Hämta från SAP
@@ -5269,7 +5541,7 @@ function ErstatningsCheckPage() {
                   variant="outline"
                   size="sm"
                   className="h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium"
-                  onClick={() => void fetchMissingSapArticles()}
+                  onClick={() => void fetchMissingSapArticles().catch(failSapFetch)}
                   disabled={isLoading}
                   title="Hämta alla artiklar med SAKNAS I SAP"
                 >
@@ -6301,21 +6573,30 @@ function ErstatningsCheckPage() {
                                   size="sm"
                                   variant={r.status === s ? "default" : "outline"}
                                   onClick={async () => {
-                                    await supabase
-                                      .from("reclamations")
-                                      .update({ status: s, updated_at: new Date().toISOString() })
-                                      .eq("id", r.id);
-                                    setReclamations((prev) =>
-                                      prev.map((x) =>
-                                        x.id === r.id
-                                          ? {
-                                              ...x,
-                                              status: s,
-                                              updated_at: new Date().toISOString(),
-                                            }
-                                          : x,
-                                      ),
-                                    );
+                                    try {
+                                      const { error } = await supabase
+                                        .from("reclamations")
+                                        .update({
+                                          status: s,
+                                          updated_at: new Date().toISOString(),
+                                        })
+                                        .eq("id", r.id);
+                                      if (error) throw error;
+                                      setReclamations((prev) =>
+                                        prev.map((x) =>
+                                          x.id === r.id
+                                            ? {
+                                                ...x,
+                                                status: s,
+                                                updated_at: new Date().toISOString(),
+                                              }
+                                            : x,
+                                        ),
+                                      );
+                                    } catch (error) {
+                                      console.error("Error updating reclamation status:", error);
+                                      toast.error("Kunde inte uppdatera reklamationsstatus.");
+                                    }
                                   }}
                                   className="mr-1 text-[10px]"
                                 >

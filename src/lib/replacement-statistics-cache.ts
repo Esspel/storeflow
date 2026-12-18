@@ -19,6 +19,18 @@ export type ReplacementStatisticsCache = {
   shelfLife: ReplacementStatisticsTableCache;
 };
 
+export type ReplacementPageCache = {
+  products: Record<string, any>[];
+  shelfLife: Record<string, any>[];
+  deliveries: Record<string, any>[];
+  reclamations: Record<string, any>[];
+  categoryMappings: Record<string, any>[];
+  deliveryCategories: string[];
+  hiddenCategories: string[];
+  globalHiddenCategories: string[];
+  totalProductCount: number;
+};
+
 export function mergeReplacementStatisticsRows(
   cached: ReplacementStatisticsTableCache,
   changedRows: Record<string, any>[],
@@ -82,5 +94,46 @@ export async function writeReplacementStatisticsCache(
     });
   } catch (error) {
     console.warn("Could not write replacement statistics cache:", error);
+  }
+}
+
+export async function readReplacementPageCache(
+  userId: string,
+  storeId: string,
+): Promise<ReplacementPageCache | null> {
+  try {
+    const db = await openCache();
+    return await new Promise((resolve, reject) => {
+      const request = db
+        .transaction(STORE_NAME, "readonly")
+        .objectStore(STORE_NAME)
+        .get(`page:${userId}:${storeId}`);
+      request.onsuccess = () =>
+        resolve((request.result as ReplacementPageCache | undefined) ?? null);
+      request.onerror = () => reject(request.error);
+    });
+  } catch (error) {
+    console.warn("Could not read replacement page cache:", error);
+    return null;
+  }
+}
+
+export async function writeReplacementPageCache(
+  userId: string,
+  storeId: string,
+  cache: ReplacementPageCache,
+): Promise<void> {
+  try {
+    const db = await openCache();
+    await new Promise<void>((resolve, reject) => {
+      const request = db
+        .transaction(STORE_NAME, "readwrite")
+        .objectStore(STORE_NAME)
+        .put(cache, `page:${userId}:${storeId}`);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  } catch (error) {
+    console.warn("Could not write replacement page cache:", error);
   }
 }
