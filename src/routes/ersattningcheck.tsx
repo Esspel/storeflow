@@ -52,6 +52,14 @@ import {
 } from "@/lib/shelfLife";
 import { localDateStr } from "@/lib/task-utils";
 import { supabase } from "@/lib/supabase";
+import {
+  mergeReplacementStatisticsRows,
+  readReplacementStatisticsCache,
+  writeReplacementStatisticsCache,
+  type ReplacementStatisticsCache,
+  type ReplacementStatisticsSignature,
+  type ReplacementStatisticsTableCache,
+} from "@/lib/replacement-statistics-cache";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -140,6 +148,10 @@ type DeliveryStatistic = {
 };
 
 type DeliveryFlow = "Färsk" | "Torrt" | "Fryst";
+type ReplacementStatisticsTableName =
+  | "store_product_deliveries"
+  | "reclamations"
+  | "product_shelf_life";
 
 type DeliveryCategoryMapping = {
   id: string;
@@ -396,6 +408,7 @@ async function fetchAllRows(
   order?: { column: string; ascending?: boolean },
   idColumn = "id",
   batchSize = 1000,
+  updatedAtFrom?: string,
 ): Promise<any[]> {
   const all: any[] = [];
   const isAscending = order?.ascending ?? false;
@@ -410,6 +423,7 @@ async function fetchAllRows(
   while (true) {
     let query = supabaseClient.from(table).select(select);
     for (const f of eqFilters) query = query.eq(f.column, f.value);
+    if (updatedAtFrom) query = query.gte("updated_at", updatedAtFrom);
     query = query.order(idColumn, { ascending: true });
     if (lastId !== null && isValidUuid(lastId)) query = query.gt(idColumn, lastId);
     query = query.range(0, batchSize - 1);
@@ -658,6 +672,11 @@ function ErstatningsCheckPage() {
   const [replacementStatistics, setReplacementStatistics] = useState<ReplacementStatistics | null>(
     null,
   );
+  const [statisticsDataCache, setStatisticsDataCache] = useState<{
+    userId: string;
+    cache: ReplacementStatisticsCache;
+  } | null>(null);
+  const [statisticsCacheValidatedAt, setStatisticsCacheValidatedAt] = useState(0);
   const [statisticsView, setStatisticsView] = useState<"value" | "count">("value");
   const [totalProductCount, setTotalProductCount] = useState(0);
   const [showAllDeliveryNotes, setShowAllDeliveryNotes] = useState(false);
@@ -1116,16 +1135,15 @@ function ErstatningsCheckPage() {
     }
   };
 
-  // Auto-load reclamations on mount and on step change
+  // Refresh reclamations when opening their management view.
   useEffect(() => {
-    if (step === "reclamations" && activeStore?.id) {
-      fetchAllRows(supabase, "reclamations", "*", {
-        column: "store_id",
-        value: activeStore!.id,
-      })
-        .then((data) => setReclamations(data as Reclamation[]))
-        .catch((error) => console.error("Error loading reclamations:", error));
-    }
+    if (step !== "reclamations" || !activeStore?.id) return;
+    fetchAllRows(supabase, "reclamations", "*", {
+      column: "store_id",
+      value: activeStore.id,
+    })
+      .then((data) => setReclamations(data as Reclamation[]))
+      .catch((error) => console.error("Error loading reclamations:", error));
   }, [step, activeStore?.id]);
 
   // Auto-load reclamations on page mount
@@ -1154,7 +1172,9 @@ function ErstatningsCheckPage() {
                 .select("id", { count: "exact", head: true })
                 .eq("store_id", activeStore!.id)
                 .eq("is_active", true);
-              return count ?? 0;
+              const productCount = count ?? 0;
+              setTotalProductCount(productCount);
+              return productCount;
             })(),
           ]),
           new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 120000)),
@@ -2623,42 +2643,62 @@ function ErstatningsCheckPage() {
   ) => {
     setIsLoading(true);
     try {
-      const [
-        deliveriesData,
-        reclamationData,
-        masterData,
-        _storesWithProductsData,
-        allReclamationsData,
-        allDeliveriesData,
-      ] = await Promise.all([
-        fetchAllRows(
-          supabaseClient,
-          "store_product_deliveries",
-          "sap_article_id, product_name, brand, category, total_price, arrival_date, best_before_date, status",
-          { column: "store_id", value: activeStore!.id },
-          { column: "arrival_date", ascending: false },
-        ),
-        fetchAllRows(
-          supabaseClient,
-          "reclamations",
-          "sap_article_id, status, created_at, amount, store_id, arrival_date, best_before_date, delivery_number",
-          { column: "store_id", value: activeStore!.id },
-        ),
-        fetchAllRows(
-          supabaseClient,
-          "product_shelf_life",
-          "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore",
-        ),
-        fetchAllRows(supabaseClient, "products", "store_id"),
-        fetchAllRows(supabaseClient, "reclamations", "*"),
-        fetchAllRows(
-          supabaseClient,
-          "store_product_deliveries",
-          "sap_article_id, product_name, brand, category, total_price, arrival_date, best_before_date, status, store_id",
-          undefined,
-          { column: "arrival_date", ascending: false },
-        ),
-      ]);
+      if (!user?.id || !activeStore?.id) throw new Error("Missing user or active store");
+
+      const cacheIsFresh = (
+        cached: ReplacementStatisticsTableCache | undefined,
+        current: ReplacementStatisticsSignature,
+      ) =>
+        cached?.signature.count === current.count &&
+        cached.signature.updatedAt === current.updatedAt &&
+        cached.signature.id === current.id;
+      let nextCache =
+        statisticsDataCache?.userId === user.id ? statisticsDataCache.cache : null;
+      if (!nextCache || Date.now() - statisticsCacheValidatedAt >= 5 * 60 * 1000) {
+        const cachedData = nextCache ?? (await readReplacementStatisticsCache(user.id));
+        const [deliverySignature, reclamationSignature, shelfLifeSignature] = await Promise.all([
+          getReplacementStatisticsSignature("store_product_deliveries"),
+          getReplacementStatisticsSignature("reclamations"),
+          getReplacementStatisticsSignature("product_shelf_life"),
+        ]);
+        const [deliveriesSnapshot, reclamationsSnapshot, shelfLifeSnapshot] = await Promise.all([
+          getReplacementStatisticsTable(
+            "store_product_deliveries",
+            "id, store_id, sap_article_id, product_name, brand, category, total_price, arrival_date, best_before_date, status",
+            deliverySignature,
+            cachedData?.deliveries,
+            cacheIsFresh,
+          ),
+          getReplacementStatisticsTable(
+            "reclamations",
+            "id, store_id, sap_article_id, status, created_at",
+            reclamationSignature,
+            cachedData?.reclamations,
+            cacheIsFresh,
+          ),
+          getReplacementStatisticsTable(
+            "product_shelf_life",
+            "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore",
+            shelfLifeSignature,
+            cachedData?.shelfLife,
+            cacheIsFresh,
+          ),
+        ]);
+        nextCache = {
+          deliveries: deliveriesSnapshot,
+          reclamations: reclamationsSnapshot,
+          shelfLife: shelfLifeSnapshot,
+        };
+        setStatisticsDataCache({ userId: user.id, cache: nextCache });
+        setStatisticsCacheValidatedAt(Date.now());
+        void writeReplacementStatisticsCache(user.id, nextCache);
+      }
+
+      const allDeliveriesData = nextCache.deliveries.data;
+      const allReclamationsData = nextCache.reclamations.data;
+      const masterData = nextCache.shelfLife.data;
+      const deliveriesData = allDeliveriesData.filter((row) => row.store_id === activeStore.id);
+      const reclamationData = allReclamationsData.filter((row) => row.store_id === activeStore.id);
       if (!deliveriesData) throw new Error("No delivery data returned");
       setDeliveryStatistics(
         (deliveriesData ?? []).map((row: any) => ({
@@ -3005,6 +3045,72 @@ function ErstatningsCheckPage() {
       setIsLoading(false);
     }
   };
+
+  async function getReplacementStatisticsSignature(
+    table: ReplacementStatisticsTableName,
+  ): Promise<ReplacementStatisticsSignature> {
+    const { data, error, count } = await supabaseClient
+      .from(table)
+      .select("id, updated_at", { count: "exact" })
+      .order("updated_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(1);
+    if (error) throw error;
+    return {
+      count: count ?? 0,
+      updatedAt: data?.[0]?.updated_at ?? null,
+      id: data?.[0]?.id ?? null,
+    };
+  }
+
+  async function getReplacementStatisticsTable(
+    table: ReplacementStatisticsTableName,
+    columns: string,
+    signature: ReplacementStatisticsSignature,
+    cached: ReplacementStatisticsTableCache | undefined,
+    isFresh: (
+      cached: ReplacementStatisticsTableCache | undefined,
+      current: ReplacementStatisticsSignature,
+    ) => boolean,
+  ): Promise<ReplacementStatisticsTableCache> {
+    if (cached && isFresh(cached, signature)) return cached;
+    if (!cached || cached.data.length !== cached.signature.count || signature.count < cached.data.length) {
+      return fetchFullReplacementStatisticsTable(table, columns, signature);
+    }
+
+    if (!cached.signature.updatedAt) {
+      return fetchFullReplacementStatisticsTable(table, columns, signature);
+    }
+
+    const changedRows = await fetchAllRows(
+      supabaseClient,
+      table,
+      columns,
+      undefined,
+      undefined,
+      "id",
+      1000,
+      cached.signature.updatedAt,
+    );
+
+    const mergedSnapshot = mergeReplacementStatisticsRows(cached, changedRows, signature);
+    if (!mergedSnapshot) {
+      return fetchFullReplacementStatisticsTable(table, columns, signature);
+    }
+    return mergedSnapshot;
+  }
+
+  async function fetchFullReplacementStatisticsTable(
+    table: ReplacementStatisticsTableName,
+    columns: string,
+    signature: ReplacementStatisticsSignature,
+  ): Promise<ReplacementStatisticsTableCache> {
+    const data = await fetchAllRows(supabaseClient, table, columns);
+    return {
+      signature,
+      data: data as Record<string, any>[],
+    };
+  }
 
   // Save weekly shelf-life updates directly to DB
   const saveWeeklyShelfLife = async (
