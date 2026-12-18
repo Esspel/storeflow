@@ -111,6 +111,7 @@ import {
   fetchViaProxy,
   retryFetchViaProxy,
 } from "@/lib/sap-proxy";
+import { isSapCooldownExpired } from "@/lib/sap-cooldown";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { runWithConcurrencySettled, chunk } from "@/lib/async-utils";
@@ -583,9 +584,10 @@ function ErstatningsCheckPage() {
   const [productsCache, setProductsCache] = useState<any[] | null>(null);
   const [productsCacheStore, setProductsCacheStore] = useState<string | null>(null);
   const [productsCacheVersion, setProductsCacheVersion] = useState(0);
-  const [shelfLifeCache, setShelfLifeCache] = useState<any[] | null>(null);
-  const [shelfLifeCacheStore, setShelfLifeCacheStore] = useState<string | null>(null);
-  const [shelfLifeCacheVersion, setShelfLifeCacheVersion] = useState(0);
+  const shelfLifeCache = useRef(new Map<string, any[]>());
+
+  const shelfLifeColumns =
+    "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check";
 
   async function getProductsData(storeId: string, columns: string, forceRefresh = false) {
     const cacheKey = `${storeId}:${columns}:${productsCacheVersion}`;
@@ -608,24 +610,33 @@ function ErstatningsCheckPage() {
     return result;
   }
 
-  async function getShelfLifeData(storeId: string, columns: string, forceRefresh = false) {
-    const cacheKey = `${storeId}:${columns}:${shelfLifeCacheVersion}`;
-    if (!forceRefresh && shelfLifeCache && shelfLifeCacheStore === cacheKey) {
-      return shelfLifeCache;
+  async function getShelfLifeData(columns: string, forceRefresh = false) {
+    const cached = shelfLifeCache.current.get(columns);
+    if (!forceRefresh && cached) {
+      return cached;
     }
-    const data = await fetchAllRows(
-      supabaseClient,
-      "product_shelf_life",
-      columns,
-    );
-    setShelfLifeCache(data);
-    setShelfLifeCacheStore(cacheKey);
+    const data = await fetchAllRows(supabaseClient, "product_shelf_life", columns);
+    shelfLifeCache.current.set(columns, data);
     return data;
   }
 
   function invalidateProductsCache() {
     setProductsCacheVersion((v) => v + 1);
-    setShelfLifeCacheStore(null);
+  }
+
+  function mergeShelfLifeCacheUpdates(updates: Record<string, unknown>[]) {
+    for (const [columns, cachedRows] of shelfLifeCache.current) {
+      const rowsByArticle = new Map(cachedRows.map((row) => [String(row.sap_article_id), row]));
+      for (const update of updates) {
+        const sapArticleId = String(update.sap_article_id ?? "");
+        if (!sapArticleId) continue;
+        rowsByArticle.set(sapArticleId, {
+          ...rowsByArticle.get(sapArticleId),
+          ...update,
+        });
+      }
+      shelfLifeCache.current.set(columns, Array.from(rowsByArticle.values()));
+    }
   }
   const [step, setStep] = useState<
     | "dashboard"
@@ -827,7 +838,9 @@ function ErstatningsCheckPage() {
   }
 
   async function persistShelfLifeCacheUpdates(updates: Record<string, unknown>[]) {
-    if (!user?.id || !activeStore?.id || updates.length === 0) return;
+    if (updates.length === 0) return;
+    mergeShelfLifeCacheUpdates(updates);
+    if (!user?.id || !activeStore?.id) return;
     const cached = await readReplacementPageCache(user.id, activeStore.id);
     if (!cached) return;
 
@@ -1219,7 +1232,13 @@ function ErstatningsCheckPage() {
     try {
       const cached = forceRefresh ? null : await readReplacementPageCache(userId, storeId);
       if (cached) {
-        await loadShelfLifeData(30, cached);
+        const sharedShelfLife = shelfLifeCache.current.get(shelfLifeColumns);
+        if (!sharedShelfLife) shelfLifeCache.current.set(shelfLifeColumns, cached.shelfLife);
+        const pageData = sharedShelfLife ? { ...cached, shelfLife: sharedShelfLife } : cached;
+        await loadShelfLifeData(30, pageData);
+        if (sharedShelfLife) {
+          await writeReplacementPageCache(userId, storeId, pageData);
+        }
         setReclamations(cached.reclamations as Reclamation[]);
         setReclamationStatuses(createReclamationStatusMap(cached.reclamations));
         setCategoryMappings(cached.categoryMappings as DeliveryCategoryMapping[]);
@@ -1239,31 +1258,30 @@ function ErstatningsCheckPage() {
         hidden,
         globalHidden,
         productCountResult,
-      ] = await withTimeout(Promise.all([
-        getProductsData(storeId, "id, sap_article_id, name, brand, category", forceRefresh),
-        getShelfLifeData(
-          storeId,
-          "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check",
-          forceRefresh,
-        ),
-        fetchRecentDeliveringsData(supabaseClient, storeId),
-        fetchAllRows(supabase, "reclamations", "*", {
-          column: "store_id",
-          value: storeId,
-        }),
-        loadCategoryMappings(),
-        supabase
-          .from("store_hidden_categories")
-          .select("category")
-          .eq("store_id", storeId)
-          .eq("is_hidden", true),
-        supabase.from("global_hidden_categories").select("category").eq("is_hidden", true),
-        supabase
-          .from("products")
-          .select("id", { count: "exact", head: true })
-          .eq("store_id", storeId)
-          .eq("is_active", true),
-      ]), 120_000);
+      ] = await withTimeout(
+        Promise.all([
+          getProductsData(storeId, "id, sap_article_id, name, brand, category", forceRefresh),
+          getShelfLifeData(shelfLifeColumns, forceRefresh),
+          fetchRecentDeliveringsData(supabaseClient, storeId),
+          fetchAllRows(supabase, "reclamations", "*", {
+            column: "store_id",
+            value: storeId,
+          }),
+          loadCategoryMappings(),
+          supabase
+            .from("store_hidden_categories")
+            .select("category")
+            .eq("store_id", storeId)
+            .eq("is_hidden", true),
+          supabase.from("global_hidden_categories").select("category").eq("is_hidden", true),
+          supabase
+            .from("products")
+            .select("id", { count: "exact", head: true })
+            .eq("store_id", storeId)
+            .eq("is_active", true),
+        ]),
+        120_000,
+      );
       if (hidden.error) throw hidden.error;
       if (globalHidden.error) throw globalHidden.error;
       if (productCountResult.error) throw productCountResult.error;
@@ -1331,9 +1349,12 @@ function ErstatningsCheckPage() {
         ? [cachedData.products, cachedData.shelfLife, cachedData.deliveries]
         : await Promise.all([
             getProductsData(activeStore!.id, "id, sap_article_id, name, brand, category"),
-            getShelfLifeData(activeStore!.id, "id, sap_article_id, shelf_lifetime_days, default_compensation_price_ore, sap_data_missing, next_sap_check"),
+            getShelfLifeData(shelfLifeColumns),
             fetchRecentDeliveringsData(supabaseClient, activeStore!.id),
           ]);
+      if (cachedData && !shelfLifeCache.current.has(shelfLifeColumns)) {
+        shelfLifeCache.current.set(shelfLifeColumns, cachedData.shelfLife);
+      }
 
       setImportDates(
         Array.from(
@@ -1560,12 +1581,15 @@ function ErstatningsCheckPage() {
         }
       }
     }
-    const missingSapData = allMissingSapData;
+    const now = Date.now();
+    const missingSapData = allMissingSapData.filter((row) => {
+      return isSapCooldownExpired(row.next_sap_check, now);
+    });
 
     if (!missingSapData || missingSapData.length === 0) {
       setIsLoading(false);
       setSapFetchDialogOpen(false);
-      toast.info("Inga artiklar med SAKNAS I SAP hittades.");
+      toast.info("Inga artiklar med SAKNAS I SAP är redo att hämtas.");
       return;
     }
 
@@ -1704,7 +1728,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -1869,19 +1893,7 @@ function ErstatningsCheckPage() {
       }
 
       if (!success) {
-        const updatedAt = new Date().toISOString();
-        // Kort cooldown vid transient/proxy-fel så artikeln försöks igen
-        const cooldownDays = 3;
-        const nextSapCheck = new Date();
-        nextSapCheck.setDate(nextSapCheck.getDate() + cooldownDays);
-
-        shelfLifeUpserts.push({
-          sap_article_id: sapArticleId,
-          shelf_lifetime_days: 0,
-          sap_data_missing: true,
-          next_sap_check: nextSapCheck.toISOString(),
-          updated_at: updatedAt,
-        });
+        // Keep the existing SAP status and cooldown; this request did not succeed.
         continue;
       }
 
@@ -2052,6 +2064,11 @@ function ErstatningsCheckPage() {
       "product_shelf_life",
       "id, sap_article_id, shelf_lifetime_days, next_sap_check, sap_data_missing",
     );
+    const productsAcrossStores = await fetchAllRows(
+      supabase,
+      "products",
+      "id, sap_article_id, store_id",
+    );
 
     const existingMap = new Map(
       (existingShelfLife ?? []).map((r: any) => [
@@ -2064,20 +2081,20 @@ function ErstatningsCheckPage() {
       ]),
     );
 
-    // Samla alla kända artikel-ID:n globalt: från product_shelf_life (alla butiker)
-    // plus aktiv butiks shelfLifeRecords som inte har någon rad ännu.
+    // Include products from every store; product_shelf_life is global master data,
+    // so the active store must not limit which eligible article IDs are checked.
     const knownArticleIds = new Set<string>([
       ...(existingShelfLife ?? []).map((r: any) => r.sap_article_id),
+      ...(productsAcrossStores ?? []).map((p: any) => p.sap_article_id),
       ...shelfLifeRecords.map((r) => r.sap_article_id),
     ]);
 
     // Bestäm vilka artiklar som är eligible (global cooldown per sap_article_id)
     // Filter eligible articles based on cooldown
     const eligibleByCooldown = [...knownArticleIds].filter((sapArticleId) => {
+      if (typeof sapArticleId !== "string" || sapArticleId.length === 0) return false;
       const existing = existingMap.get(sapArticleId);
-      const nextCheck = existing?.next_sap_check;
-      if (nextCheck && new Date(nextCheck) > now) return false;
-      return true;
+      return isSapCooldownExpired(existing?.next_sap_check, now.getTime());
     });
 
     // Prioritize: articles without valid shelf_lifetime_days (<= 0 or null) first
@@ -2243,7 +2260,7 @@ function ErstatningsCheckPage() {
             const sapData = useProxy
               ? await (async () => {
                   const proxyResponse = await retryFetchViaProxy(
-                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
+                    `https://s4r.sap.coop.se/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(articleToSiteId.get(sapArticleId) ?? activeStore!.sap_site_id ?? activeStore!.id)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`,
                     "GET",
                     { Accept: "application/json" },
                   );
@@ -2409,29 +2426,7 @@ function ErstatningsCheckPage() {
       }
 
       if (!success) {
-        // Handle failed fetch (network/proxy errors) — agg. status loggas ej per artikel
-
-        const updatedAt = new Date().toISOString();
-        const existing = existingMap.get(sapArticleId);
-        const isFirstTime =
-          !existing ||
-          existing.shelf_lifetime_days == null ||
-          Number.isNaN(existing.shelf_lifetime_days) ||
-          existing.shelf_lifetime_days <= 0;
-        if (isFirstTime) firstTimeCount += 1;
-
-        // Kort cooldown vid transient/proxy-fel så artikeln försöks igen
-        const cooldownDays = 3;
-        const nextSapCheck = new Date();
-        nextSapCheck.setDate(nextSapCheck.getDate() + cooldownDays);
-
-        shelfLifeUpserts.push({
-          sap_article_id: sapArticleId,
-          shelf_lifetime_days: 0,
-          sap_data_missing: true,
-          next_sap_check: nextSapCheck.toISOString(),
-          updated_at: updatedAt,
-        });
+        // Keep the existing SAP status and cooldown; this request did not succeed.
         continue;
       }
 
@@ -2524,6 +2519,7 @@ function ErstatningsCheckPage() {
 
     // Batched writes — much fewer round-trips than one-per-article.
     const writeErrorDetails: string[] = [];
+    const savedShelfLifeRows: Record<string, unknown>[] = [];
     for (const batch of chunk(shelfLifeUpserts, UPSERT_BATCH_SIZE)) {
       const { error: upsertError } = await supabase
         .from("product_shelf_life")
@@ -2531,8 +2527,11 @@ function ErstatningsCheckPage() {
       if (upsertError) {
         console.error("Error upserting shelf life batch:", upsertError);
         writeErrorDetails.push(upsertError.message);
+      } else {
+        savedShelfLifeRows.push(...batch);
       }
     }
+    await persistShelfLifeCacheUpdates(savedShelfLifeRows);
 
     // EAN updates — unique per store (products_store_ean_unique), so the
     // same EAN may exist in other stores. Only skip when this store's
@@ -2738,6 +2737,8 @@ function ErstatningsCheckPage() {
       const arrivalDate = new Date();
       const expiryDate = new Date(arrivalDate);
       expiryDate.setDate(expiryDate.getDate() + 30);
+      const nextSapCheck = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+      const updatedAt = new Date().toISOString();
       const { error: deliveryError } = await supabase.from("store_product_deliveries").insert({
         store_id: activeStore!.id,
         sap_article_id: sapArticleId,
@@ -2759,12 +2760,21 @@ function ErstatningsCheckPage() {
           sap_article_id: sapArticleId,
           shelf_lifetime_days: 365,
           sap_data_missing: false,
-          next_sap_check: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-          updated_at: new Date().toISOString(),
+          next_sap_check: nextSapCheck,
+          updated_at: updatedAt,
         },
         { onConflict: "sap_article_id" },
       );
       if (shelfLifeError) throw shelfLifeError;
+      mergeShelfLifeCacheUpdates([
+        {
+          sap_article_id: sapArticleId,
+          shelf_lifetime_days: 365,
+          sap_data_missing: false,
+          next_sap_check: nextSapCheck,
+          updated_at: updatedAt,
+        },
+      ]);
 
       if (includeReclamation) {
         const { error: reclamationError } = await supabase.from("reclamations").insert({
@@ -2828,6 +2838,7 @@ function ErstatningsCheckPage() {
         .delete()
         .in("sap_article_id", testSapIds);
       if (shelfLifeError) throw shelfLifeError;
+      shelfLifeCache.current.clear();
       const { error: productsDeleteError } = await supabase
         .from("products")
         .delete()
@@ -3413,6 +3424,15 @@ function ErstatningsCheckPage() {
           { onConflict: "sap_article_id" },
         );
         if (shelfLifeError) throw shelfLifeError;
+        mergeShelfLifeCacheUpdates(
+          batch.map((u) => ({
+            sap_article_id: u.id,
+            shelf_lifetime_days: u.shelf_lifetime_days,
+            sap_data_missing: false,
+            next_sap_check: nextSapCheck,
+            updated_at: nowIso,
+          })),
+        );
       }
     } catch (error) {
       console.error("Error saving weekly shelf-life data:", error);
@@ -3427,6 +3447,7 @@ function ErstatningsCheckPage() {
     setIsLoading(true);
     try {
       const nextSapCheck = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+      const updatedAt = new Date().toISOString();
       const { error: upsertErr } = await supabase.from("product_shelf_life").upsert(
         {
           store_id: activeStore!.id,
@@ -3434,11 +3455,20 @@ function ErstatningsCheckPage() {
           shelf_lifetime_days: record.shelf_lifetime_days,
           sap_data_missing: false,
           next_sap_check: nextSapCheck,
-          updated_at: new Date().toISOString(),
+          updated_at: updatedAt,
         },
         { onConflict: "sap_article_id" },
       );
       if (upsertErr) throw upsertErr;
+      mergeShelfLifeCacheUpdates([
+        {
+          sap_article_id: record.sap_article_id,
+          shelf_lifetime_days: record.shelf_lifetime_days,
+          sap_data_missing: false,
+          next_sap_check: nextSapCheck,
+          updated_at: updatedAt,
+        },
+      ]);
 
       return true;
     } catch (error) {
@@ -3537,7 +3567,7 @@ function ErstatningsCheckPage() {
           amount: amount,
         },
       ]);
-      toast.success("Artikel skickades till Butikssupport.");
+      toast.success("Artikeln har markerats som skickat till butikssupport.");
     } catch (error) {
       console.error("Error sending to Butikssupport:", error);
       toast.error("Kunde inte skicka artikel till Butikssupport.");
