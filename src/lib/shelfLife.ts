@@ -50,7 +50,8 @@ const LONG_SHELF_LIFE_MINIMUM_DAYS = 9 * DAYS_PER_MONTH;
 
 /**
  * Core shelf life status calculation using Coop's rules:
- * - Double the current minimum; if it exceeds 18 months, require 9 months instead.
+ * - Up to 18 months: require the minimum shelf life value.
+ * - Over 18 months: require at least 9 months remaining.
  * If either date is missing, treats as Reklamation (for UI purposes).
  */
 export function calculateShelfLifeStatus(
@@ -91,13 +92,12 @@ export function calculateShelfLifeStatus(
 
   const deliveryMs = parseDate(deliveryDate);
   const bestBeforeMs = parseDate(bestBeforeDate);
-  const doubledMinimumDays = totalShelfLifeDays * 2;
   const requiredDays =
     totalShelfLifeDays <= 0
       ? 0
-      : doubledMinimumDays > LONG_SHELF_LIFE_THRESHOLD_DAYS
+      : totalShelfLifeDays > LONG_SHELF_LIFE_THRESHOLD_DAYS
         ? LONG_SHELF_LIFE_MINIMUM_DAYS
-        : doubledMinimumDays;
+        : totalShelfLifeDays;
 
   if (deliveryMs === null || bestBeforeMs === null) {
     return {

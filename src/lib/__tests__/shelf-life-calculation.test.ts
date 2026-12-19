@@ -7,50 +7,56 @@ import {
 } from "../shelfLife";
 
 describe("calculateShelfLifeStatus (gränsvärden & regressioner)", () => {
-  it("dubblar miniminivån för hållbarhet under 18 månader", () => {
-    // 30 dagar miniminivå → kräver 60 dagar kvar.
+  it("använder miniminivån för hållbarhet upp till 18 månader", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-06-01", 30);
     expect(result.status).toBe("OK");
     expect(result.remainingDays).toBe(61);
-    expect(result.requiredDays).toBe(60);
+    expect(result.requiredDays).toBe(30);
   });
 
-  it("är Reklamation när färre dagar återstår än den dubblerade miniminivån", () => {
+  it("är Reklamation när färre dagar återstår än miniminivån", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-04-15", 30);
     expect(result.status).toBe("Reklamation");
     expect(result.remainingDays).toBe(14);
-    expect(result.requiredDays).toBe(60);
+    expect(result.requiredDays).toBe(30);
   });
 
-  it("är OK på exakt gränsen för den dubblerade miniminivån", () => {
-    const result = calculateShelfLifeStatus("2024-04-01", "2024-05-31", 30);
+  it("är OK på exakt miniminivån", () => {
+    const result = calculateShelfLifeStatus("2024-04-01", "2024-05-01", 30);
     expect(result.status).toBe("OK");
-    expect(result.remainingDays).toBe(60);
-    expect(result.requiredDays).toBe(60);
+    expect(result.remainingDays).toBe(30);
+    expect(result.requiredDays).toBe(30);
   });
 
-  it("kräver minst nio månader när den dubblerade miniminivån överstiger 18 månader", () => {
-    const result = calculateShelfLifeStatus("2026-12-17", "2027-11-24", 360);
+  it("kräver minst nio månader när den totala hållbarheten överstiger 18 månader", () => {
+    const result = calculateShelfLifeStatus("2026-12-17", "2027-11-24", 600);
     expect(result.remainingDays).toBe(342);
     expect(result.requiredDays).toBe(270);
     expect(result.status).toBe("OK");
   });
 
-  it("använder den dubblerade nivån när den är exakt 18 månader", () => {
-    const result = calculateShelfLifeStatus("2024-01-01", "2025-06-25", 270);
+  it("använder minimivärdet vid exakt 18 månaders total hållbarhet", () => {
+    const result = calculateShelfLifeStatus("2024-01-01", "2025-06-25", 540);
     expect(result.requiredDays).toBe(540);
   });
 
-  it("byter till nio månader när den dubblerade nivån är över 18 månader", () => {
-    const result = calculateShelfLifeStatus("2024-01-01", "2024-10-01", 271);
+  it("byter till nio månader när total hållbarhet är över 18 månader", () => {
+    const result = calculateShelfLifeStatus("2024-01-01", "2024-10-01", 541);
     expect(result.requiredDays).toBe(270);
+  });
+
+  it("godkänner 140 kvarvarande dagar för en artikel med 91 dagars minimihållbarhet", () => {
+    const result = calculateShelfLifeStatus("2026-12-15", "2027-05-04", 91);
+    expect(result.remainingDays).toBe(140);
+    expect(result.requiredDays).toBe(91);
+    expect(result.status).toBe("OK");
   });
 
   it("är Reklamation om datum saknas", () => {
     const result = calculateShelfLifeStatus(null, "2024-04-15", 30);
     expect(result.status).toBe("Reklamation");
     expect(result.remainingDays).toBe(0);
-    expect(result.requiredDays).toBe(60);
+    expect(result.requiredDays).toBe(30);
   });
 
   it("är Reklamation om leveransdatum saknas", () => {

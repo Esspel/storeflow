@@ -5689,7 +5689,18 @@ function ErstatningsCheckPage() {
                                   className="h-8 w-28"
                                 />
                               ) : record.shelf_lifetime_days > 0 ? (
-                                record.shelf_lifetime_days
+                                <span className="inline-flex items-center gap-2">
+                                  {record.shelf_lifetime_days}
+                                  {record.shelf_lifetime_days > 18 * 30 && (
+                                    <Badge
+                                      variant="outline"
+                                      className="inline-flex items-center gap-1 whitespace-nowrap"
+                                    >
+                                      <Calendar size={13} aria-hidden="true" />
+                                      18 månaders artikel
+                                    </Badge>
+                                  )}
+                                </span>
                               ) : (
                                 "Ej angiven"
                               )}
@@ -5804,7 +5815,7 @@ function ErstatningsCheckPage() {
                     );
                     const isOneDayBelowMinimum =
                       assessment.remainingDays === assessment.requiredDays - 1 &&
-                      record.shelf_lifetime_days * 2 <= 18 * 30;
+                      record.shelf_lifetime_days <= 18 * 30;
                     const arrivalDateText = record.arrival_date
                       ? new Date(record.arrival_date).toLocaleDateString("sv-SE")
                       : "—";
@@ -5891,8 +5902,13 @@ function ErstatningsCheckPage() {
               <AlertDescription>
                 Enligt Coop:s regelverk:
                 <ul className="list-disc list-inside mt-2 space-y-1">
-                  <li>Varor med ≤18 månaders hållbarhet behöver ≥50% kvar vid ankomst</li>
-                  <li>Varor med &gt;18 månenders hållbarhet behöver ≥9 månader kvar vid ankomst</li>
+                  <li>
+                    Varor med högst 18 månaders hållbarhet måste ha minst den minsta godkända
+                    hållbarheten kvar vid leverans
+                  </li>
+                  <li>
+                    Varor med över 18 månaders hållbarhet måste ha minst 9 månader kvar vid leverans
+                  </li>
                   <li>Undantagsartiklar med kortare hållbarhet hanteras separat</li>
                 </ul>
               </AlertDescription>

@@ -22,9 +22,9 @@ const baseRecord = {
 };
 
 describe("calculateShelfLifeStatus regression", () => {
-  it("beräknar dubblerad miniminivå för kortare hållbarhet", () => {
+  it("använder miniminivån för kortare hållbarhet", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-04-23", 224);
-    expect(result.requiredDays).toBe(448);
+    expect(result.requiredDays).toBe(224);
     expect(result.status).toBe("Reklamation");
   });
 

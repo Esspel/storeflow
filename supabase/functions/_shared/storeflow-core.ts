@@ -19,8 +19,7 @@ function requireStore(ctx: ApiKeyContext, storeId: string | null | undefined) {
 
 function getMinimumShelfLifeDays(minimumShelfLifeDays: number): number {
   if (minimumShelfLifeDays <= 0) return 0;
-  const doubledMinimumDays = minimumShelfLifeDays * 2;
-  return doubledMinimumDays > 18 * 30 ? 9 * 30 : doubledMinimumDays;
+  return minimumShelfLifeDays > 18 * 30 ? 9 * 30 : minimumShelfLifeDays;
 }
 
 // Sanitize HTML from user input to prevent XSS when stored data is rendered.
