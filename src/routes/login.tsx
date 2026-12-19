@@ -226,7 +226,7 @@ function LoginPage() {
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-coop-gray-900">
             StoreFlow
           </h1>
-          <p className="text-coop-gray-600 text-sm mt-2">Logga in för att fortsätta</p>
+          <p className="text-coop-gray-600 text-sm mt-2">Administratörer loggar in med lösenord</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -302,12 +302,12 @@ function LoginPage() {
         </form>
 
         <div className="mt-6 pt-6 border-t border-coop-gray-200 text-center text-sm text-coop-gray-600">
-          <p>Snabbinloggning på butiksdator?</p>
+          <p>Medarbetare loggar in med PIN-kod eller streckkod</p>
           <Link
             to="/quick-login"
             className="text-coop-gron-700 hover:text-coop-gron-800 font-medium underline underline-offset-2"
           >
-            Gå till snabbval med PIN
+            Gå till snabb inloggning
           </Link>
         </div>
       </div>

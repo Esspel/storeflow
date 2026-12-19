@@ -53,6 +53,7 @@ import {
 import { localDateStr } from "@/lib/task-utils";
 import { supabase } from "@/lib/supabase";
 import {
+  canIncrementallyMergeReplacementStatistics,
   mergeReplacementStatisticsRows,
   readReplacementPageCache,
   readReplacementStatisticsCache,
@@ -63,6 +64,12 @@ import {
   type ReplacementStatisticsSignature,
   type ReplacementStatisticsTableCache,
 } from "@/lib/replacement-statistics-cache";
+import {
+  aggregateStatisticsByPeriod,
+  getStatisticsPeriodLabel,
+  getStatisticsPeriodRange,
+  type StatisticsPeriod,
+} from "@/lib/replacement-statistics-period";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -153,9 +160,7 @@ type DeliveryStatistic = {
 
 type DeliveryFlow = "Färsk" | "Torrt" | "Fryst";
 type ReplacementStatisticsTableName =
-  | "store_product_deliveries"
-  | "reclamations"
-  | "product_shelf_life";
+  "store_product_deliveries" | "reclamations" | "product_shelf_life";
 
 type DeliveryCategoryMapping = {
   id: string;
@@ -404,9 +409,11 @@ async function fetchSapProductData(
   }
 }
 
-
 function isValidUuid(v: unknown): v is string {
-  return typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+  return (
+    typeof v === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+  );
 }
 
 async function fetchAllRows(
@@ -713,17 +720,7 @@ function ErstatningsCheckPage() {
   const [statisticsView, setStatisticsView] = useState<"value" | "count">("value");
   const [totalProductCount, setTotalProductCount] = useState(0);
   const [showAllDeliveryNotes, setShowAllDeliveryNotes] = useState(false);
-  const [statisticsPeriod, setStatisticsPeriod] = useState<
-    | "thisMonth"
-    | "lastMonth"
-    | "thisQuarter"
-    | "ytd"
-    | "last30"
-    | "last12"
-    | "week"
-    | "all"
-    | "custom"
-  >("last30");
+  const [statisticsPeriod, setStatisticsPeriod] = useState<StatisticsPeriod>("last30");
   const [statisticsCustomFrom, setStatisticsCustomFrom] = useState("");
   const [statisticsCustomTo, setStatisticsCustomTo] = useState("");
   const [categoryMappings, setCategoryMappings] = useState<DeliveryCategoryMapping[]>([]);
@@ -881,9 +878,11 @@ function ErstatningsCheckPage() {
 
     let lastId: string | null = null;
     while (true) {
-      let query = supabaseClient.from("store_product_deliveries").select(
-        "id, sap_article_id, best_before_date, arrival_date, status, delivery_number, product_name, brand, category, total_price",
-      );
+      let query = supabaseClient
+        .from("store_product_deliveries")
+        .select(
+          "id, sap_article_id, best_before_date, arrival_date, status, delivery_number, product_name, brand, category, total_price",
+        );
       query = query.eq("store_id", storeId);
       query = query.order(idColumn, { ascending: true });
       if (lastId !== null) query = query.gt(idColumn, lastId);
@@ -983,43 +982,16 @@ function ErstatningsCheckPage() {
   const periodDashboardRecords = useMemo(() => {
     if (!deliveryStatistics.length) return dashboardRecords;
     const now = new Date();
-    let start = new Date(2020, 0, 1);
-    let end = new Date(now.getTime() + 86400000);
-    if (statisticsPeriod === "thisMonth") {
-      start = new Date(now.getFullYear(), now.getMonth(), 1);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    } else if (statisticsPeriod === "lastMonth") {
-      start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-    } else if (statisticsPeriod === "thisQuarter") {
-      const qMonth = Math.floor(now.getMonth() / 3) * 3;
-      start = new Date(now.getFullYear(), qMonth, 1);
-      end = new Date(now.getFullYear(), qMonth + 3, 0, 23, 59, 59);
-    } else if (statisticsPeriod === "ytd") {
-      start = new Date(now.getFullYear(), 0, 1);
-      end = new Date(now.getTime() + 86400000);
-    } else if (statisticsPeriod === "all") {
-      start = new Date(2020, 0, 1);
-    } else if (statisticsPeriod === "last30") {
-      start = new Date(now.getTime() - 30 * 86400000);
-    } else if (statisticsPeriod === "last12") {
-      start = new Date(now.getFullYear() - 1, now.getMonth(), 1);
-    } else if (statisticsPeriod === "week") {
-      const dayOfWeek = now.getDay();
-      const weekStart = new Date(now);
-      weekStart.setDate(now.getDate() - dayOfWeek);
-      weekStart.setHours(0, 0, 0, 0);
-      start = weekStart;
-      end = new Date(weekStart);
-      end.setDate(weekStart.getDate() + 7);
-    } else if (statisticsPeriod === "custom") {
-      if (statisticsCustomFrom) start = new Date(statisticsCustomFrom);
-      if (statisticsCustomTo) end = new Date(statisticsCustomTo);
-    }
+    const { start, end } = getStatisticsPeriodRange(
+      statisticsPeriod,
+      now,
+      statisticsCustomFrom,
+      statisticsCustomTo,
+    );
     return dashboardRecords.filter((r) => {
       if (!r.arrival_date) return false;
       const d = new Date(r.arrival_date);
-      return d >= start && d <= end;
+      return d >= start && d < end;
     });
   }, [
     dashboardRecords,
@@ -1372,8 +1344,12 @@ function ErstatningsCheckPage() {
       );
 
       // Filter masterData to only articles that exist in this store's products
-      const activeSapArticleIds = new Set((productsData ?? []).map((p: any) => p.sap_article_id).filter(Boolean));
-      const filteredMasterData = (masterData ?? []).filter((m: any) => activeSapArticleIds.has(m.sap_article_id));
+      const activeSapArticleIds = new Set(
+        (productsData ?? []).map((p: any) => p.sap_article_id).filter(Boolean),
+      );
+      const filteredMasterData = (masterData ?? []).filter((m: any) =>
+        activeSapArticleIds.has(m.sap_article_id),
+      );
 
       const masterMap = new Map(
         filteredMasterData.map((record: any) => [record.sap_article_id, record]),
@@ -1763,10 +1739,7 @@ function ErstatningsCheckPage() {
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
-              : await fetchSapProductData(
-                  activeStore!.sap_site_id ?? activeStore!.id,
-                  sapArticleId,
-                )
+              : await fetchSapProductData(activeStore!.sap_site_id ?? activeStore!.id, sapArticleId)
                   .then((data) =>
                     data
                       ? { sapArticleId, data, success: true, type: "direct_success" }
@@ -2259,10 +2232,7 @@ function ErstatningsCheckPage() {
                   }
                   return { sapArticleId, data: result, success: true, type: "proxy_success" };
                 })()
-              : await fetchSapProductData(
-                  activeStore!.sap_site_id ?? activeStore!.id,
-                  sapArticleId,
-                )
+              : await fetchSapProductData(activeStore!.sap_site_id ?? activeStore!.id, sapArticleId)
                   .then((data) =>
                     data
                       ? { sapArticleId, data, success: true, type: "direct_success" }
@@ -2799,16 +2769,8 @@ function ErstatningsCheckPage() {
   };
 
   const loadDeliveryStatistics = async (
-    period:
-      | "thisMonth"
-      | "lastMonth"
-      | "thisQuarter"
-      | "ytd"
-      | "all"
-      | "last30"
-      | "last12"
-      | "week"
-      | "custom" = statisticsPeriod,
+    period: StatisticsPeriod = statisticsPeriod,
+    refreshCache = false,
   ) => {
     setIsLoading(true);
     try {
@@ -2821,9 +2783,11 @@ function ErstatningsCheckPage() {
         cached?.signature.count === current.count &&
         cached.signature.updatedAt === current.updatedAt &&
         cached.signature.id === current.id;
-      let nextCache =
-        statisticsDataCache?.userId === user.id ? statisticsDataCache.cache : null;
-      if (!nextCache || Date.now() - statisticsCacheValidatedAt >= 5 * 60 * 1000) {
+      let nextCache = statisticsDataCache?.userId === user.id ? statisticsDataCache.cache : null;
+      if (
+        !nextCache ||
+        (refreshCache && Date.now() - statisticsCacheValidatedAt >= 5 * 60 * 1000)
+      ) {
         const cachedData = nextCache ?? (await readReplacementStatisticsCache(user.id));
         const [deliverySignature, reclamationSignature, shelfLifeSignature] = await Promise.all([
           getReplacementStatisticsSignature("store_product_deliveries"),
@@ -2882,49 +2846,15 @@ function ErstatningsCheckPage() {
         })),
       );
       const now = new Date();
-      let periodStart = new Date(now.getFullYear(), 0, 1);
-      let periodEnd = new Date(now.getTime() + 86400000);
-      if (period === "thisMonth") {
-        periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
-        periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-      } else if (period === "lastMonth") {
-        periodStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        periodEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-      } else if (period === "thisQuarter") {
-        const qMonth = Math.floor(now.getMonth() / 3) * 3;
-        periodStart = new Date(now.getFullYear(), qMonth, 1);
-        periodEnd = new Date(now.getFullYear(), qMonth + 3, 0, 23, 59, 59);
-      } else if (period === "ytd") {
-        periodStart = new Date(now.getFullYear(), 0, 1);
-        periodEnd = new Date(now.getTime() + 86400000);
-      } else if (period === "all") {
-        periodStart = new Date(2020, 0, 1);
-        periodEnd = new Date(now.getTime() + 86400000);
-      } else if (period === "last30") {
-        periodStart.setDate(now.getDate() - 30);
-      } else if (period === "last12") {
-        periodStart.setMonth(now.getMonth() - 11, 1);
-      } else if (period === "week") {
-        const dayOfWeek = now.getDay();
-        const weekStart = new Date(now);
-        weekStart.setDate(now.getDate() - dayOfWeek);
-        weekStart.setHours(0, 0, 0, 0);
-        periodStart = weekStart;
-        periodEnd = new Date(weekStart);
-        periodEnd.setDate(weekStart.getDate() + 7);
-      } else if (period === "custom") {
-        if (statisticsCustomFrom) {
-          periodStart = new Date(statisticsCustomFrom);
-          periodStart.setHours(0, 0, 0, 0);
-        }
-        if (statisticsCustomTo) {
-          periodEnd = new Date(statisticsCustomTo);
-          periodEnd.setHours(23, 59, 59, 999);
-        }
-      }
+      const { start: periodStart, end: periodEnd } = getStatisticsPeriodRange(
+        period,
+        now,
+        statisticsCustomFrom,
+        statisticsCustomTo,
+      );
       const reclamationsForPeriod = (reclamationData ?? []).filter((row: any) => {
         const d = new Date(row.created_at);
-        return d >= periodStart && d <= periodEnd;
+        return d >= periodStart && d < periodEnd;
       });
       const deliveriesByArticle = new Map<string, any[]>();
       for (const delivery of deliveriesData ?? []) {
@@ -2974,46 +2904,12 @@ function ErstatningsCheckPage() {
       const pendingValue = reclamationsForPeriod
         .filter((row: any) => !["Löst", "Nekad"].includes(row.status))
         .reduce((sum: number, row: any) => sum + getReclamationAmount(row), 0);
-      const monthly = (() => {
-        if (period === "last30" || period === "thisMonth" || period === "lastMonth") {
-          const daysCount =
-            period === "lastMonth" ? 30 : period === "thisMonth" ? Math.max(now.getDate(), 7) : 30;
-          const baseDate =
-            period === "lastMonth" ? new Date(now.getFullYear(), now.getMonth(), 0) : now;
-          return Array.from({ length: daysCount }, (_, i) => {
-            const d = new Date(
-              baseDate.getFullYear(),
-              baseDate.getMonth(),
-              baseDate.getDate() - (daysCount - 1 - i),
-            );
-            const key = localDateStr(d);
-            const dayReclamations = (reclamationsForPeriod ?? []).filter(
-              (row: any) => row?.status === "Löst" && row?.created_at?.startsWith(key),
-            );
-            const dayCount = (reclamationsForPeriod ?? []).filter((row: any) =>
-              row?.created_at?.startsWith(key),
-            ).length;
-            return {
-              month: d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }),
-              value: dayReclamations.reduce(
-                (sum: number, row: any) => sum + getReclamationAmount(row),
-                0,
-              ),
-              count: dayCount,
-            };
-          });
-        }
-        return Array.from({ length: 12 }, (_, month) => ({
-          month: new Date(2000, month, 1).toLocaleDateString("sv-SE", { month: "short" }),
-          value: reclamationsForPeriod
-            .filter((row: any) => row.status === "Löst")
-            .filter((row: any) => new Date(row.created_at).getMonth() === month)
-            .reduce((sum: number, row: any) => sum + getReclamationAmount(row), 0),
-          count: reclamationsForPeriod.filter(
-            (row: any) => new Date(row.created_at).getMonth() === month,
-          ).length,
-        }));
-      })();
+      const monthly = aggregateStatisticsByPeriod(
+        reclamationsForPeriod,
+        period,
+        { start: periodStart, end: periodEnd },
+        getReclamationAmount,
+      );
       const recurringMap = new Map<
         string,
         { sap_article_id: string; name: string; count: number }
@@ -3114,7 +3010,7 @@ function ErstatningsCheckPage() {
       );
       const allStoresReclamationsForPeriod = allReclamations.filter((row: any) => {
         const d = new Date(row.created_at);
-        return d >= periodStart && d <= periodEnd;
+        return d >= periodStart && d < periodEnd;
       });
       // Use stores with reclamations in the period for "Snitt per butik"
       // (avoids an inflated denominator from delivery-only stores)
@@ -3144,39 +3040,12 @@ function ErstatningsCheckPage() {
           : Math.round((allStoresApprovedCount / allStoresDecidedCount) * 100);
       const allStoresAverageApprovedValue =
         allStoresApprovedCount > 0 ? allStoresReturnedValue / allStoresApprovedCount : null;
-      const allStoresMonthly = (() => {
-        if (period === "last30") {
-          const now = new Date();
-          return Array.from({ length: 30 }, (_, i) => {
-            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (29 - i));
-            const key = localDateStr(d);
-            const dayReclamations = allStoresReclamationsForPeriod.filter(
-              (row: any) => row.status === "Löst" && row.created_at?.startsWith(key),
-            );
-            const dayCount = allStoresReclamationsForPeriod.filter((row: any) =>
-              row.created_at?.startsWith(key),
-            ).length;
-            return {
-              month: d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }),
-              value: dayReclamations.reduce(
-                (sum: number, row: any) => sum + getAllStoresReclamationAmount(row),
-                0,
-              ),
-              count: dayCount,
-            };
-          });
-        }
-        return Array.from({ length: 12 }, (_, month) => ({
-          month: new Date(2000, month, 1).toLocaleDateString("sv-SE", { month: "short" }),
-          value: allStoresReclamationsForPeriod
-            .filter((row: any) => row.status === "Löst")
-            .filter((row: any) => new Date(row.created_at).getMonth() === month)
-            .reduce((sum: number, row: any) => sum + getAllStoresReclamationAmount(row), 0),
-          count: allStoresReclamationsForPeriod.filter(
-            (row: any) => new Date(row.created_at).getMonth() === month,
-          ).length,
-        }));
-      })();
+      const allStoresMonthly = aggregateStatisticsByPeriod(
+        allStoresReclamationsForPeriod,
+        period,
+        { start: periodStart, end: periodEnd },
+        getAllStoresReclamationAmount,
+      );
 
       setReplacementStatistics({
         returnedValue,
@@ -3222,14 +3091,14 @@ function ErstatningsCheckPage() {
       .from(table)
       .select(
         "id, updated_at",
-        table === "store_product_deliveries" ? undefined : { count: "exact" },
+        { count: "exact" },
       )
       .order("updated_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(1);
     if (error) throw error;
     return {
-      count: table === "store_product_deliveries" ? null : (count ?? 0),
+      count: count ?? 0,
       updatedAt: data?.[0]?.updated_at ?? null,
       id: data?.[0]?.id ?? null,
     };
@@ -3251,9 +3120,8 @@ function ErstatningsCheckPage() {
     }
 
     if (
+      !canIncrementallyMergeReplacementStatistics(cached, signature) ||
       !cached ||
-      cached.data.length !== cached.signature.count ||
-      signature.count < cached.data.length ||
       !cached.signature.updatedAt
     ) {
       return fetchFullReplacementStatisticsTable(table, columns, signature);
@@ -4890,7 +4758,7 @@ function ErstatningsCheckPage() {
           variant={step === "statistics" ? "default" : "outline"}
           onClick={() => {
             setStep("statistics");
-            void loadDeliveryStatistics(statisticsPeriod);
+            void loadDeliveryStatistics(statisticsPeriod, true);
           }}
           className="flex items-center gap-2 font-medium"
         >
@@ -5939,16 +5807,16 @@ function ErstatningsCheckPage() {
                 onValueChange={(value) => {
                   const nextPeriod = value as typeof statisticsPeriod;
                   setStatisticsPeriod(nextPeriod);
-                  void loadDeliveryStatistics(nextPeriod);
+                  void loadDeliveryStatistics(nextPeriod, false);
                 }}
               >
-                <SelectTrigger className="w-40">
+                <SelectTrigger className="w-40" disabled={isLoading}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="thisMonth">Den här månaden</SelectItem>
                   <SelectItem value="lastMonth">Föregående månad</SelectItem>
-                  <SelectItem value="thisQuarter">Den här kvartalen</SelectItem>
+                  <SelectItem value="thisQuarter">Det här kvartalet</SelectItem>
                   <SelectItem value="ytd">Hittills i år</SelectItem>
                   <SelectItem value="last30">Senaste 30 dagarna</SelectItem>
                   <SelectItem value="last12">Senaste 12 månaderna</SelectItem>
@@ -6164,7 +6032,7 @@ function ErstatningsCheckPage() {
                 <CardHeader className="flex-row items-center justify-between">
                   <div>
                     <CardTitle>Återfört över tid</CardTitle>
-                    <CardDescription>Godkänt värde per månad</CardDescription>
+                    <CardDescription>Godkänt värde per dag eller månad</CardDescription>
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -6205,13 +6073,7 @@ function ErstatningsCheckPage() {
                     </ResponsiveContainer>
                   </div>
                   <p className="text-sm text-coop-gray-900">
-                    Vald period:{" "}
-                    {statisticsPeriod === "ytd"
-                      ? "Hittills i år"
-                      : statisticsPeriod === "last30"
-                        ? "Senaste 30 dagarna"
-                        : "Senaste 12 månaderna"}{" "}
-                    - pågående period (ej hel)
+                    Vald period: {getStatisticsPeriodLabel(statisticsPeriod)}
                   </p>
                 </CardContent>
               </Card>
@@ -6221,12 +6083,7 @@ function ErstatningsCheckPage() {
                   <CardHeader>
                     <CardTitle>Fördelning per flöde</CardTitle>
                     <CardDescription>
-                      Färskvaru • Fryst • Torrt •{" "}
-                      {statisticsPeriod === "ytd"
-                        ? "Hittills i år"
-                        : statisticsPeriod === "last30"
-                          ? "Senaste 30 dagarna"
-                          : "Senaste 12 månaderna"}
+                      Färskvaru • Fryst • Torrt • {getStatisticsPeriodLabel(statisticsPeriod)}
                     </CardDescription>
                   </CardHeader>
                   <CardContent>

@@ -105,7 +105,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: users, error: usersError } = await supabase
         .from("app_users")
-        .select("id, display_name, role, quick_pin_hash, barcode_id")
+        .select("id, display_name, role, hierarchy_level, quick_pin_hash, barcode_id")
         .in("id", userIds)
         .eq("is_active", true)
         .order("display_name");
@@ -118,16 +118,18 @@ Deno.serve(async (req: Request) => {
       const session = await authenticateAppSession(req, supabase);
       return json(
         {
-          users: (users ?? []).map((user) =>
-            session
-              ? {
-                  id: user.id,
-                  display_name: user.display_name,
-                  role: user.role,
-                  has_pin: Boolean(user.quick_pin_hash),
-                }
-              : { id: user.id, display_name: user.display_name },
-          ),
+          users: (users ?? [])
+            .filter((user) => user.role !== "admin" && user.hierarchy_level !== "admin")
+            .map((user) =>
+              session
+                ? {
+                    id: user.id,
+                    display_name: user.display_name,
+                    role: user.role,
+                    has_pin: Boolean(user.quick_pin_hash),
+                  }
+                : { id: user.id, display_name: user.display_name },
+            ),
         },
         200,
       );
@@ -162,9 +164,19 @@ Deno.serve(async (req: Request) => {
       // Rate limit check: verify account not locked before attempting PIN
       const { data: userCheck } = await supabase
         .from("app_users")
-        .select("username, failed_login_count, locked_until, store_id")
+        .select(
+          "username, failed_login_count, locked_until, store_id, role, hierarchy_level, is_active",
+        )
         .eq("id", user_id)
         .single();
+
+      if (
+        !userCheck?.is_active ||
+        userCheck.role === "admin" ||
+        userCheck.hierarchy_level === "admin"
+      ) {
+        return json({ error: "Kontot kan inte använda snabb inloggning." }, 403);
+      }
 
       if (
         userCheck &&
@@ -205,7 +217,7 @@ Deno.serve(async (req: Request) => {
       const { data: user } = await supabase
         .from("app_users")
         .select(
-          "id, username, display_name, role, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at, hidden_pages",
+          "id, username, display_name, role, hierarchy_level, role_manually_set, employee_group, store_id, active_store_id, must_change_password, last_login, created_at, hidden_pages",
         )
         .eq("id", user_id)
         .eq("is_active", true)
@@ -225,11 +237,24 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Autentisering misslyckades." }, 401);
     }
 
-    if (userData.must_change_password === true) {
-      return json(
-        { error: "Logga in med lösenord och byt lösenord innan du använder snabb inloggning." },
-        403,
-      );
+    if (mode === "barcode") {
+      const { data: account, error: accountError } = await supabase
+        .from("app_users")
+        .select("role, hierarchy_level, is_active")
+        .eq("id", userId)
+        .maybeSingle();
+      if (accountError) {
+        console.error("quick-switch barcode account lookup failed:", accountError);
+        return json({ error: "Kontot kunde inte verifieras." }, 500);
+      }
+      if (!account?.is_active) {
+        return json({ error: "Användaren hittades inte." }, 401);
+      }
+      userData = { ...userData, ...account };
+    }
+
+    if (userData.role === "admin" || userData.hierarchy_level === "admin") {
+      return json({ error: "Administratörer loggar in med användarnamn och lösenord." }, 403);
     }
 
     // Issue a new limited session (8h TTL)
@@ -272,6 +297,7 @@ Deno.serve(async (req: Request) => {
       must_change_password: userData.must_change_password ?? false,
       last_login: userData.last_login,
       created_at: userData.created_at,
+      hierarchy_level: userData.hierarchy_level ?? null,
       hidden_pages: hiddenPages,
     };
 

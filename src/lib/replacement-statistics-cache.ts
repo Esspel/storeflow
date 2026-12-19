@@ -31,6 +31,19 @@ export type ReplacementPageCache = {
   totalProductCount: number;
 };
 
+export function canIncrementallyMergeReplacementStatistics(
+  cached: ReplacementStatisticsTableCache | undefined,
+  signature: ReplacementStatisticsSignature,
+): boolean {
+  return Boolean(
+    cached &&
+    (cached.signature.count === null || cached.data.length === cached.signature.count) &&
+    signature.count !== null &&
+    signature.count >= cached.data.length &&
+    cached.signature.updatedAt,
+  );
+}
+
 export function mergeReplacementStatisticsRows(
   cached: ReplacementStatisticsTableCache,
   changedRows: Record<string, any>[],

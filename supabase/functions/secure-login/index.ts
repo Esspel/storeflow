@@ -3,10 +3,7 @@
 // Handles app user login with rate limiting, exponential backoff, account lockout,
 // and app_sessions token generation.
 //
-// Supports three authentication modes:
-//   - "password" (default): { username, password }
-//   - "pin":                 { username, pin } — same PIN verification as quick-switch
-//   - "barcode":             { barcode, store_id } — employee access card scan
+// Password login is reserved for administrators; employees use quick-switch.
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, json } from "../_shared/cors.ts";
@@ -40,6 +37,9 @@ Deno.serve(async (req: Request) => {
 
     const usePin = pin !== undefined;
     const useBarcode = barcode !== undefined;
+    if (usePin || useBarcode) {
+      return json({ error: "Använd snabb inloggning för PIN-kod eller streckkod." }, 400);
+    }
 
     if (!username && !useBarcode) {
       return json({ error: "Ange användarnamn eller skanna kort." }, 400);
@@ -130,6 +130,14 @@ Deno.serve(async (req: Request) => {
 
     if (userError || !user) {
       // Record attempt for non-existent users too (prevent username enumeration timing)
+      if (rateLimitUsername) {
+        await supabase.rpc("record_failed_login", { p_username: rateLimitUsername });
+      }
+      await new Promise((r) => setTimeout(r, 500));
+      return json({ error: "Ogiltigt användarnamn eller lösenord." }, 401);
+    }
+
+    if (user.role !== "admin" && user.hierarchy_level !== "admin") {
       if (rateLimitUsername) {
         await supabase.rpc("record_failed_login", { p_username: rateLimitUsername });
       }

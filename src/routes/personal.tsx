@@ -76,6 +76,7 @@ import { GdprExport } from "@/components/gdpr-export";
 import { ApiKeysManager } from "@/components/api-keys-manager";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Progress } from "@/components/ui/progress";
+import { parseStoreWorkbook } from "@/lib/store-workbook-import";
 
 const MIN_PW_LENGTH = 12;
 
@@ -117,6 +118,21 @@ function hierarchyLevelToRole(level: string): "admin" | "manager" | "employee" {
   if (level === "admin") return "admin";
   if (level === "distrikt" || level === "chef") return "manager";
   return "employee";
+}
+
+function makeInternalUsername(displayName: string): string {
+  const base =
+    displayName
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ".")
+      .replace(/^\.+|\.+$/g, "") || "user";
+  return `${base}.${crypto.randomUUID()}`;
+}
+
+function makeRandomPassword(): string {
+  return `${crypto.randomUUID()}${crypto.randomUUID()}`;
 }
 
 type UserWithStores = AppUser & { assignedStoreIds: string[] };
@@ -183,46 +199,6 @@ const CSV_HEADERS: Record<string, keyof Store | null> = {
   "Site-ID": "site_id",
 };
 
-function parseStoreCsv(text: string): {
-  rows: Record<string, string>[];
-  headers: string[];
-  error?: string;
-} {
-  const lines = text.replace(/^﻿/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  if (lines.length < 2)
-    return { rows: [], headers: [], error: "Filen verkar tom eller saknar rubrikrad." };
-
-  // Handle semicolon or comma separated (quote-medveten parsing via csv.ts)
-  const sep = lines[0].includes(";") ? ";" : ",";
-  const headers = parseCSVLine(lines[0], sep).map((h) => h.trim());
-
-  // Validate required headers — accept either "Butik / Enhet" or "Namn" for the name column
-  const hasName = headers.includes("Butik / Enhet") || headers.includes("Namn");
-  if (!hasName) {
-    return {
-      rows: [],
-      headers,
-      error: `Importen avbröts: Saknad obligatorisk kolumn "Butik / Enhet". Kontrollera att filen har rätt format.`,
-    };
-  }
-
-  const rows: Record<string, string>[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const cells = parseCSVLine(line, sep).map((c) => c.trim());
-    if (cells.length < headers.length / 2) continue; // skip too-short rows
-    const row: Record<string, string> = {};
-    headers.forEach((h, idx) => {
-      row[h] = cells[idx] ?? "";
-    });
-    if (!row["Namn"]?.trim()) continue; // skip empty name rows
-    rows.push(row);
-  }
-
-  return { rows, headers };
-}
-
 function AccountsPage() {
   const {
     user: currentUser,
@@ -280,6 +256,7 @@ function AccountsPage() {
     forening_id: "" as string,
     distrikt_id: "" as string,
   });
+  const newUserIsAdmin = newUser.hierarchy_level === "admin";
   const [resetPw, setResetPw] = useState("");
   const [editPin, setEditPin] = useState("");
   const [editBarcode, setEditBarcode] = useState("");
@@ -321,7 +298,7 @@ function AccountsPage() {
     franchise: false,
   });
 
-  // CSV import (stores)
+  // XLSX import (stores)
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvResult, setCsvResult] = useState<CsvImportResult | null>(null);
@@ -479,20 +456,22 @@ function AccountsPage() {
     "Anställningsgrupp",
     "Streckkod",
     "Butiksnummer (kommaseparerat)",
+    "PIN-kod",
   ];
   const USER_CSV_INSTRUCTIONS = `# INSTRUKTIONER (dessa rader ignoreras vid import)
-# Kolumner: Användarnamn;Visningsnamn;Lösenord;Hierarkinivå;Anställningsgrupp;Streckkod;Butiksnummer (kommaseparerat)
+# Kolumner: Användarnamn;Visningsnamn;Lösenord;Hierarkinivå;Anställningsgrupp;Streckkod;Butiksnummer (kommaseparerat);PIN-kod
 #
 # Hierarkinivå: admin | hk | forening | distrikt | chef | anvandare
-# Lösenord: minst 12 tecken (genereras automatiskt om tomt)
+# Admin: användarnamn och lösenord (minst 12 tecken) krävs.
+# Övriga användare: användarnamn/lösenord är valfria; ange PIN-kod eller streckkod.
 # Butiksnummer: ett eller flera butiksnummer separerade med komma — t.ex. 1234,5678
 #
 # Exempel:
-# anna.svensson;Anna Svensson;Hemlig!1234567;chef;Kassa;9876543210;1234
+# ;Anna Svensson;;chef;Kassa;9876543210;1234;
 `;
 
   function downloadUserCsvTemplate() {
-    const row = ["anna.svensson", "Anna Svensson", "Hemlig!1234567", "chef", "Kassa", "", "1234"];
+    const row = ["", "Anna Svensson", "", "chef", "Kassa", "9876543210", "1234", ""];
     const csv =
       USER_CSV_INSTRUCTIONS +
       USER_CSV_HEADERS.join(";") +
@@ -507,7 +486,7 @@ function AccountsPage() {
       ...users.map((u) => [
         u.username,
         u.display_name,
-        "", // password intentionally blank — system generates one on import if empty
+        "", // Non-admin accounts do not use password login.
         u.hierarchy_level ?? "anvandare",
         u.employee_group ?? "",
         "",
@@ -516,6 +495,7 @@ function AccountsPage() {
           .map((s) => s.butiks_nr ?? "")
           .filter(Boolean)
           .join(","),
+        "",
       ]),
     ];
     const csv =
@@ -545,7 +525,7 @@ function AccountsPage() {
     const errors: string[] = [];
 
     for (const line of dataLines) {
-      const cols = line.split(sep).map((c) => c.trim().replace(/^["']|["']$/g, ""));
+      const cols = parseCSVLine(line, sep).map((c) => c.trim());
       const [
         username,
         displayName,
@@ -554,45 +534,82 @@ function AccountsPage() {
         employeeGroup,
         barcode,
         butiksnummer,
+        pin,
       ] = cols;
-      if (!username?.trim() || !displayName?.trim()) {
+      const level = hierarchyLevel?.trim() || "anvandare";
+      const isAdminAccount = level === "admin";
+      if (!displayName?.trim()) {
         skipped++;
         continue;
       }
 
-      const pw = password?.trim() || Math.random().toString(36).slice(2) + "Aa1!";
-      if (pw.length < MIN_PW_LENGTH) {
-        errors.push(`${username}: Lösenordet är för kort`);
+      if (isAdminAccount && (!username?.trim() || !password?.trim())) {
+        errors.push(`${displayName}: Administratörer måste ha användarnamn och lösenord.`);
+        skipped++;
+        continue;
+      }
+      if (isAdminAccount && password.trim().length < MIN_PW_LENGTH) {
+        errors.push(`${username}: Lösenordet måste vara minst ${MIN_PW_LENGTH} tecken.`);
+        skipped++;
+        continue;
+      }
+      const normalizedPin = pin?.trim() ?? "";
+      if (!isAdminAccount && normalizedPin && !/^\d{4,8}$/.test(normalizedPin)) {
+        errors.push(`${displayName}: PIN-koden måste bestå av 4–8 siffror.`);
+        skipped++;
+        continue;
+      }
+      if (!isAdminAccount && normalizedPin.length < 4 && !barcode?.trim()) {
+        errors.push(`${displayName}: Ange en PIN-kod på minst fyra siffror eller en streckkod.`);
         skipped++;
         continue;
       }
 
+      const resolvedUsername = username?.trim()
+        ? username.toLowerCase().trim()
+        : makeInternalUsername(displayName);
       const { data: existing } = await supabase
         .from("app_users")
         .select("id")
-        .eq("username", username.toLowerCase().trim())
+        .eq("username", resolvedUsername)
         .maybeSingle();
       if (existing) {
-        errors.push(`${username}: Användarnamnet finns redan`);
+        errors.push(`${resolvedUsername}: Användarnamnet finns redan`);
         skipped++;
         continue;
       }
 
-      const hash = await hashPassword(pw).catch(() => null);
-      const level = hierarchyLevel?.trim() || "anvandare";
+      const hash = await hashPassword(
+        isAdminAccount ? password.trim() : makeRandomPassword(),
+      ).catch(() => null);
+      if (!hash) {
+        errors.push(`${displayName}: Kunde inte skapa lösenordshash.`);
+        skipped++;
+        continue;
+      }
+      const pinHash =
+        normalizedPin.length >= 4
+          ? await hashPassword(normalizedPin, true).catch(() => null)
+          : null;
+      if (normalizedPin.length >= 4 && !pinHash) {
+        errors.push(`${displayName}: Kunde inte skapa PIN-kod.`);
+        skipped++;
+        continue;
+      }
       const role = hierarchyLevelToRole(level);
 
-      const { data: created } = await supabase
+      const { data: created, error: createError } = await supabase
         .from("app_users")
         .insert({
-          username: username.toLowerCase().trim(),
+          username: resolvedUsername,
           password_hash: hash,
           display_name: displayName.trim(),
           role,
           hierarchy_level: level,
           employee_group: employeeGroup?.trim() ?? "",
-          must_change_password: true,
+          must_change_password: isAdminAccount,
           barcode_id: barcode?.trim() || null,
+          ...(pinHash ? { quick_pin_hash: pinHash } : {}),
         })
         .select("id")
         .maybeSingle();
@@ -613,10 +630,12 @@ function AccountsPage() {
               matchedStores.map((s) => s.id),
             );
         }
-        logAudit(currentUser?.id ?? null, "user.import", "app_users", created.id, { username });
+        logAudit(currentUser?.id ?? null, "user.import", "app_users", created.id, {
+          username: resolvedUsername,
+        });
         success++;
       } else {
-        errors.push(`${username}: Kunde inte skapa kontot`);
+        errors.push(`${resolvedUsername}: ${createError?.message ?? "Kunde inte skapa kontot."}`);
         skipped++;
       }
     }
@@ -677,12 +696,20 @@ function AccountsPage() {
 
   const createUser = async () => {
     setError("");
-    if (!newUser.username.trim() || !newUser.password || !newUser.display_name.trim()) {
-      setError("Fyll i alla obligatoriska fält.");
+    if (!newUser.display_name.trim()) {
+      setError("Ange ett visningsnamn.");
       return;
     }
-    if (newUser.password.length < MIN_PW_LENGTH) {
+    if (newUserIsAdmin && (!newUser.username.trim() || !newUser.password)) {
+      setError("Administratörer måste ha användarnamn och lösenord.");
+      return;
+    }
+    if (newUserIsAdmin && newUser.password.length < MIN_PW_LENGTH) {
       setError(`Lösenordet måste vara minst ${MIN_PW_LENGTH} tecken.`);
+      return;
+    }
+    if (!newUserIsAdmin && newUser.pin.length < 4 && !newUser.barcode.trim()) {
+      setError("Ange en PIN-kod på minst fyra siffror eller registrera en streckkod.");
       return;
     }
     // Privilege escalation guard: cannot create users with HIGHER hierarchy than self
@@ -696,17 +723,35 @@ function AccountsPage() {
       }
     }
     setSaving(true);
-    const { data: existing } = await supabase
-      .from("app_users")
-      .select("id")
-      .eq("username", newUser.username.toLowerCase().trim())
-      .maybeSingle();
-    if (existing) {
-      setError("Användarnamnet är redan taget.");
+    const username = newUserIsAdmin
+      ? newUser.username.toLowerCase().trim()
+      : makeInternalUsername(newUser.display_name);
+    if (newUserIsAdmin) {
+      const { data: existing, error: existingError } = await supabase
+        .from("app_users")
+        .select("id")
+        .eq("username", username)
+        .maybeSingle();
+      if (existingError) {
+        console.error("Could not verify username availability:", existingError);
+        setError("Användarnamnet kunde inte kontrolleras. Försök igen.");
+        setSaving(false);
+        return;
+      }
+      if (existing) {
+        setError("Användarnamnet är redan taget.");
+        setSaving(false);
+        return;
+      }
+    }
+    const hash = await hashPassword(newUserIsAdmin ? newUser.password : makeRandomPassword()).catch(
+      () => null,
+    );
+    if (!hash) {
+      setError("Kunde inte skapa inloggningsuppgifter. Försök igen.");
       setSaving(false);
       return;
     }
-    const hash = await hashPassword(newUser.password).catch(() => null);
     const derivedRole = hierarchyLevelToRole(newUser.hierarchy_level);
     const safeRole = !isUnrestricted && derivedRole === "admin" ? "employee" : derivedRole;
     const safeStoreIds = isUnrestricted
@@ -715,6 +760,11 @@ function AccountsPage() {
     let pinHash: string | null = null;
     if (newUser.pin.length >= 4) {
       pinHash = await hashPassword(newUser.pin, true).catch(() => null);
+      if (!pinHash) {
+        setError("Kunde inte skapa PIN-kod. Försök igen.");
+        setSaving(false);
+        return;
+      }
     }
     if (newUser.barcode.trim()) {
       let available = false;
@@ -732,17 +782,17 @@ function AccountsPage() {
         return;
       }
     }
-    const { data: created } = await supabase
+    const { data: created, error: createError } = await supabase
       .from("app_users")
       .insert({
-        username: newUser.username.toLowerCase().trim(),
+        username,
         password_hash: hash,
         display_name: newUser.display_name.trim(),
         role: safeRole,
         hierarchy_level: newUser.hierarchy_level || "anvandare",
         employee_group: newUser.employee_group.trim(),
         store_id: safeStoreIds[0] ?? null,
-        must_change_password: true,
+        must_change_password: newUserIsAdmin,
         forening_id: newUser.forening_id || null,
         distrikt_id: newUser.distrikt_id || null,
         ...(pinHash ? { quick_pin_hash: pinHash } : {}),
@@ -750,13 +800,17 @@ function AccountsPage() {
       })
       .select("id")
       .maybeSingle();
-    if (created?.id) {
-      await syncUserStores(created.id, safeStoreIds);
-      await syncUserHierarchyFromStores(created.id, safeStoreIds);
-      logAudit(currentUser?.id ?? null, "user.create", "app_users", created.id, {
-        username: newUser.username,
-      });
+    if (createError || !created?.id) {
+      console.error("Could not create user:", createError);
+      setError(createError?.message ?? "Kunde inte skapa kontot. Försök igen.");
+      setSaving(false);
+      return;
     }
+    await syncUserStores(created.id, safeStoreIds);
+    await syncUserHierarchyFromStores(created.id, safeStoreIds);
+    logAudit(currentUser?.id ?? null, "user.create", "app_users", created.id, {
+      username,
+    });
     await fetchUsers();
     setSaving(false);
     setShowCreateUser(false);
@@ -778,7 +832,14 @@ function AccountsPage() {
 
   const updateUser = async () => {
     if (!editUser) return;
-    if (resetPw && resetPw.length < MIN_PW_LENGTH) {
+    const targetRole = hierarchyLevelToRole(editUser.hierarchy_level ?? "anvandare");
+    const originalUser = users.find((user) => user.id === editUser.id);
+    const isBecomingAdmin = targetRole === "admin" && originalUser?.role !== "admin";
+    if (isBecomingAdmin && !resetPw) {
+      setError("Ange ett lösenord när du gör ett konto till administratör.");
+      return;
+    }
+    if (targetRole === "admin" && resetPw && resetPw.length < MIN_PW_LENGTH) {
       setError(`Nytt lösenord måste vara minst ${MIN_PW_LENGTH} tecken.`);
       return;
     }
@@ -810,6 +871,15 @@ function AccountsPage() {
       }
     }
     setSaving(true);
+    let passwordHash: string | null = null;
+    if (targetRole === "admin" && resetPw.length >= MIN_PW_LENGTH) {
+      passwordHash = await hashPassword(resetPw).catch(() => null);
+      if (!passwordHash) {
+        setError("Kunde inte skapa lösenordshash. Försök igen.");
+        setSaving(false);
+        return;
+      }
+    }
     if (editBarcode.trim()) {
       let available = false;
       try {
@@ -832,13 +902,18 @@ function AccountsPage() {
     }
     const updates: Record<string, unknown> = {
       display_name: editUser.display_name.trim(),
-      role: hierarchyLevelToRole(editUser.hierarchy_level ?? "anvandare"),
+      role: targetRole,
       hierarchy_level: editUser.hierarchy_level ?? "anvandare",
       role_manually_set: true,
       employee_group: (editUser.employee_group ?? "").trim(),
       store_id: editUser.assignedStoreIds[0] ?? null,
       forening_id: editUser.forening_id ?? null,
       distrikt_id: editUser.distrikt_id ?? null,
+      must_change_password:
+        targetRole !== "admin"
+          ? false
+          : isBecomingAdmin || Boolean(passwordHash) || editUser.must_change_password,
+      ...(passwordHash ? { password_hash: passwordHash } : {}),
       ...(isAdmin ? { hidden_pages: editUser.hidden_pages ?? [] } : {}),
     };
     if (editBarcode.trim()) updates.barcode_id = editBarcode.trim();
@@ -846,13 +921,6 @@ function AccountsPage() {
     await supabase.from("app_users").update(updates).eq("id", editUser.id);
     await syncUserStores(editUser.id, editUser.assignedStoreIds);
     await syncUserHierarchyFromStores(editUser.id, editUser.assignedStoreIds);
-    if (resetPw.length >= MIN_PW_LENGTH) {
-      const hash = await hashPassword(resetPw).catch(() => null);
-      await supabase
-        .from("app_users")
-        .update({ password_hash: hash, must_change_password: true })
-        .eq("id", editUser.id);
-    }
     if (editPin.length >= 4) {
       const pinHash = await hashPassword(editPin, true).catch(() => null);
       await supabase.from("app_users").update({ quick_pin_hash: pinHash }).eq("id", editUser.id);
@@ -1038,8 +1106,8 @@ function AccountsPage() {
     setSaving(false);
   };
 
-  // --- CSV Store Directory Import ---
-  const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // --- XLSX Store Directory Import ---
+  const handleStoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setCsvPreviewError(null);
@@ -1047,19 +1115,8 @@ function AccountsPage() {
     setCsvImporting(true);
 
     try {
-      // Try UTF-8 first; fall back to Windows-1252 (covers Swedish ISO-8859-1) if replacement chars appear
       const buf = await file.arrayBuffer();
-      const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(buf);
-      const text = utf8.includes("\uFFFD")
-        ? (() => {
-            try {
-              return new TextDecoder("windows-1252").decode(buf);
-            } catch {
-              return utf8;
-            }
-          })()
-        : utf8;
-      const { rows, error: parseError } = parseStoreCsv(text);
+      const { rows, headers, error: parseError } = parseStoreWorkbook(buf);
 
       if (parseError) {
         setCsvPreviewError(parseError);
@@ -1091,93 +1148,79 @@ function AccountsPage() {
         const butikNr = row["Butiks nr"]?.trim();
         const displayName = row["Butik / Enhet"]?.trim() || row["Namn"]?.trim();
 
-        if (!displayName) {
-          result.errors.push(`Rad ${rowNum}: Saknar butiksnamn (Butik / Enhet).`);
-          result.skipped++;
-          continue;
-        }
-
-        // Build payload from CSV_HEADERS mapping
+        // Only columns present in the workbook are updated; blank cells clear existing values.
         const payload: Record<string, unknown> = {};
         for (const [csvKey, dbKey] of Object.entries(CSV_HEADERS)) {
-          if (dbKey === null) continue;
-          const val = row[csvKey]?.trim();
-          if (val !== undefined && val !== "") {
-            payload[dbKey] = val;
-          }
+          if (dbKey === null || !headers.includes(csvKey)) continue;
+          if (dbKey === "namn2" && csvKey === "Namn" && headers.includes("Namn2")) continue;
+          payload[dbKey] = row[csvKey]?.trim() || null;
         }
-        if (!payload["name"]) payload["name"] = displayName;
 
+        if (displayName) payload.name = displayName;
         const franchiseVal = row["Franchise"]?.trim().toLowerCase();
-        if (franchiseVal)
+        if (headers.includes("Franchise"))
           payload.franchise =
             franchiseVal === "ja" ||
             franchiseVal === "yes" ||
             franchiseVal === "true" ||
             franchiseVal === "1";
-        if (siteId) {
-          payload.site_id = siteId;
-          payload.sap_site_id = siteId;
+        if (headers.includes("Site-ID")) {
+          payload.site_id = siteId || null;
+          payload.sap_site_id = siteId || null;
         }
 
         try {
+          if (!displayName && !butikNr) {
+            result.skipped++;
+            continue;
+          }
+
+          let existing: { id: string } | null = null;
           if (butikNr) {
-            const { data: existing } = await supabase
+            const { data, error } = await supabase
               .from("stores")
               .select("id")
               .eq("butiks_nr", butikNr)
               .maybeSingle();
-            if (existing) {
-              // Update existing store with latest CSV data
-              const { error: updateErr } = await supabase
-                .from("stores")
-                .update({ ...payload, butiks_nr: butikNr })
-                .eq("id", existing.id);
-              if (updateErr) {
-                result.errors.push(`Rad ${rowNum} (${displayName}): ${updateErr.message}`);
-                result.skipped++;
-              } else {
-                result.updated++;
-              }
-              continue;
-            }
-            const { error: insertErr } = await supabase
-              .from("stores")
-              .insert({ ...payload, butiks_nr: butikNr });
-            if (insertErr) {
-              result.errors.push(`Rad ${rowNum} (${displayName}): ${insertErr.message}`);
-              result.skipped++;
-              continue;
-            }
+            if (error) throw error;
+            existing = data;
           } else {
-            const { data: existing } = await supabase
+            const { data, error } = await supabase
               .from("stores")
               .select("id")
-              .eq("name", displayName)
+              .eq("name", displayName!)
               .maybeSingle();
-            if (existing) {
-              const { error: updateErr } = await supabase
-                .from("stores")
-                .update(payload)
-                .eq("id", existing.id);
-              if (updateErr) {
-                result.errors.push(`Rad ${rowNum} (${displayName}): ${updateErr.message}`);
-                result.skipped++;
-              } else {
-                result.updated++;
-              }
-              continue;
-            }
-            const { error: insertErr } = await supabase.from("stores").insert(payload);
-            if (insertErr) {
-              result.errors.push(`Rad ${rowNum} (${displayName}): ${insertErr.message}`);
-              result.skipped++;
-              continue;
-            }
+            if (error) throw error;
+            existing = data;
           }
+
+          if (existing) {
+            const { error } = await supabase
+              .from("stores")
+              .update({
+                ...payload,
+                ...(headers.includes("Butiks nr") ? { butiks_nr: butikNr || null } : {}),
+              })
+              .eq("id", existing.id);
+            if (error) throw error;
+            result.updated++;
+            continue;
+          }
+
+          if (!displayName) {
+            result.errors.push(`Rad ${rowNum}: Saknar butiksnamn för en ny butik.`);
+            result.skipped++;
+            continue;
+          }
+
+          const { error: insertError } = await supabase
+            .from("stores")
+            .insert({ ...payload, ...(butikNr ? { butiks_nr: butikNr } : {}) });
+          if (insertError) throw insertError;
           result.success++;
         } catch (err) {
-          result.errors.push(`Rad ${rowNum} (${displayName}): Okänt fel.`);
+          const message = err instanceof Error ? err.message : "Okänt fel.";
+          result.errors.push(`Rad ${rowNum}${displayName ? ` (${displayName})` : ""}: ${message}`);
           result.skipped++;
         }
       }
@@ -1186,8 +1229,9 @@ function AccountsPage() {
       // Refresh stores list
       const { data } = await supabase.from("stores").select("*").order("name");
       setStores((data ?? []) as Store[]);
-    } catch {
-      setCsvPreviewError("Kunde inte läsa filen. Kontrollera att det är en giltig CSV-fil.");
+    } catch (error) {
+      console.error("Could not import store workbook:", error);
+      setCsvPreviewError("Kunde inte läsa filen. Kontrollera att det är en giltig Excel-fil.");
     } finally {
       setCsvImporting(false);
       if (csvInputRef.current) csvInputRef.current.value = "";
@@ -1383,7 +1427,7 @@ function AccountsPage() {
       />
 
       <Tabs defaultValue="users" className="mt-6">
-        <TabsList className="flex-wrap rounded-full bg-muted/60 p-1">
+        <TabsList className="h-auto min-h-[var(--touch-target-height-sm)] flex-wrap justify-start gap-1 rounded-full bg-muted/60 p-1">
           <TabsTrigger
             value="users"
             className="rounded-full px-4 text-sm data-[state=active]:bg-coop-gray-100 data-[state=active]:shadow-sm"
@@ -1664,6 +1708,29 @@ function AccountsPage() {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+          {isAdmin && (
+            <div className="mt-6 rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
+              <div className="mb-4 flex items-center gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                  <Users className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="font-semibold">Massredigering av sidor</h3>
+                  <p className="text-xs text-coop-gray-900">
+                    Ändra dolda sidor för flera användare samtidigt.
+                  </p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                className="rounded-full gap-2"
+                onClick={() => setShowBulkEditHiddenPages(true)}
+              >
+                <Pencil className="h-4 w-4" />
+                Massredigera dolda sidor
+              </Button>
             </div>
           )}
         </TabsContent>
@@ -1986,75 +2053,6 @@ function AccountsPage() {
           </TabsContent>
         )}
 
-        {/* ──────────────────── STORES TAB ──────────────────── */}
-        {isAdmin && (
-          <TabsContent value="stores" className="mt-6">
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-xl font-semibold">Butiksregister</h2>
-                <p className="text-sm text-coop-gray-900">
-                  {filteredStores.length} av {stores.length} butiker
-                </p>
-              </div>
-              {/* Desktop-only import/create buttons */}
-              {!isMobile && (
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={csvInputRef}
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={handleCsvFileChange}
-                  />
-                  <Button
-                    variant="outline"
-                    className="rounded-full gap-1.5"
-                    onClick={() => csvInputRef.current?.click()}
-                    disabled={csvImporting}
-                  >
-                    <Upload className="h-4 w-4" />
-                    {csvImporting ? "Importerar..." : "Importera CSV"}
-                  </Button>
-                  <Button
-                    className="rounded-full"
-                    onClick={() => {
-                      setShowCreateStore(true);
-                      setError("");
-                    }}
-                  >
-                    Skapa butik
-                  </Button>
-                </div>
-              )}
-            </div>
-          </TabsContent>
-        )}
-
-        {/* ──────────────────── BULK EDIT HIDDEN PAGES ──────────────────── */}
-        {isAdmin && (
-          <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                <Users className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="font-semibold">Massredigering av sidor</h3>
-                <p className="text-xs text-coop-gray-900">
-                  Ändra dolda sidor för flera användare samtidigt.
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              className="rounded-full gap-2"
-              onClick={() => setShowBulkEditHiddenPages(true)}
-            >
-              <Pencil className="h-4 w-4" />
-              Massredigera dolda sidor
-            </Button>
-          </div>
-        )}
-
         {/* Bulk Edit Hidden Pages Dialog */}
         <Dialog open={showBulkEditHiddenPages} onOpenChange={setShowBulkEditHiddenPages}>
           <DialogContent className="max-w-2xl">
@@ -2231,9 +2229,9 @@ function AccountsPage() {
                   <input
                     ref={csvInputRef}
                     type="file"
-                    accept=".csv,.txt"
+                    accept=".xlsx,.xls"
                     className="hidden"
-                    onChange={handleCsvFileChange}
+                    onChange={handleStoreFileChange}
                   />
                   <Button
                     variant="outline"
@@ -2242,7 +2240,7 @@ function AccountsPage() {
                     disabled={csvImporting}
                   >
                     <Upload className="h-4 w-4" />
-                    {csvImporting ? "Importerar..." : "Importera CSV"}
+                    {csvImporting ? "Importerar..." : "Importera Excel"}
                   </Button>
                   <Button
                     className="rounded-full"
@@ -2491,37 +2489,12 @@ function AccountsPage() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label>Användarnamn *</Label>
-              <Input
-                placeholder="t.ex. anna.svensson"
-                value={newUser.username}
-                onChange={(e) => setNewUser((p) => ({ ...p, username: e.target.value }))}
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-            </div>
-            <div className="space-y-1.5">
               <Label>Visningsnamn *</Label>
               <Input
                 placeholder="Anna Svensson"
                 value={newUser.display_name}
                 onChange={(e) => setNewUser((p) => ({ ...p, display_name: e.target.value }))}
               />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Lösenord *</Label>
-              <Input
-                type="password"
-                placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
-                value={newUser.password}
-                onChange={(e) => setNewUser((p) => ({ ...p, password: e.target.value }))}
-                autoComplete="new-password"
-              />
-              <p className="text-xs text-coop-gray-900">
-                Användaren tvingas byta lösenord vid första inlogg.
-              </p>
             </div>
             <div className="space-y-1.5">
               <Label>Hierarkinivå</Label>
@@ -2554,6 +2527,35 @@ function AccountsPage() {
                 </SelectContent>
               </Select>
             </div>
+            {newUserIsAdmin && (
+              <>
+                <div className="space-y-1.5">
+                  <Label>Användarnamn *</Label>
+                  <Input
+                    placeholder="t.ex. anna.svensson"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser((p) => ({ ...p, username: e.target.value }))}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Lösenord *</Label>
+                  <Input
+                    type="password"
+                    placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
+                    value={newUser.password}
+                    onChange={(e) => setNewUser((p) => ({ ...p, password: e.target.value }))}
+                    autoComplete="new-password"
+                  />
+                  <p className="text-xs text-coop-gray-900">
+                    Administratören måste byta lösenord vid första inloggningen.
+                  </p>
+                </div>
+              </>
+            )}
             <div className="space-y-1.5">
               <Label>Anställningsgrupp</Label>
               <Input
@@ -2615,37 +2617,42 @@ function AccountsPage() {
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>PIN-kod (snabbyte)</Label>
-                <Input
-                  type="password"
-                  inputMode="numeric"
-                  placeholder="Min. 4 siffror"
-                  maxLength={8}
-                  value={newUser.pin}
-                  onChange={(e) =>
-                    setNewUser((p) => ({ ...p, pin: e.target.value.replace(/\D/g, "") }))
-                  }
-                  autoComplete="off"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Streckkods-ID</Label>
-                <div className="flex gap-2">
+            {!newUserIsAdmin && (
+              <>
+                <div className="space-y-1.5">
+                  <Label>PIN-kod (snabbbyte) *</Label>
                   <Input
-                    placeholder="Skanna eller ange"
-                    value={newUser.barcode}
-                    onChange={(e) => setNewUser((p) => ({ ...p, barcode: e.target.value }))}
+                    type="password"
+                    inputMode="numeric"
+                    placeholder="Minst 4 siffror"
+                    maxLength={8}
+                    value={newUser.pin}
+                    onChange={(e) =>
+                      setNewUser((p) => ({ ...p, pin: e.target.value.replace(/\D/g, "") }))
+                    }
                     autoComplete="off"
-                    className="flex-1"
                   />
-                  <BarcodeScanButton
-                    onScan={(code) => setNewUser((p) => ({ ...p, barcode: code }))}
-                  />
+                  <p className="text-xs text-coop-gray-900">
+                    Alternativt kan användaren logga in med en registrerad streckkod.
+                  </p>
                 </div>
-              </div>
-            </div>
+                <div className="space-y-1.5">
+                  <Label>Streckkods-ID</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="Skanna eller ange"
+                      value={newUser.barcode}
+                      onChange={(e) => setNewUser((p) => ({ ...p, barcode: e.target.value }))}
+                      autoComplete="off"
+                      className="flex-1"
+                    />
+                    <BarcodeScanButton
+                      onScan={(code) => setNewUser((p) => ({ ...p, barcode: code }))}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
             {error && (
               <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
@@ -2797,21 +2804,23 @@ function AccountsPage() {
                   )}
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <Label>Nytt lösenord (lämna tomt för att behålla)</Label>
-                <Input
-                  type="password"
-                  placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
-                  value={resetPw}
-                  onChange={(e) => setResetPw(e.target.value)}
-                  autoComplete="new-password"
-                />
-                {resetPw.length > 0 && (
-                  <p className="text-xs text-coop-gray-900">
-                    Användaren tvingas byta lösenord vid nästa inlogg.
-                  </p>
-                )}
-              </div>
+              {editUser.role === "admin" && (
+                <div className="space-y-1.5">
+                  <Label>Nytt lösenord (lämna tomt för att behålla)</Label>
+                  <Input
+                    type="password"
+                    placeholder={`Minst ${MIN_PW_LENGTH} tecken`}
+                    value={resetPw}
+                    onChange={(e) => setResetPw(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                  {resetPw.length > 0 && (
+                    <p className="text-xs text-coop-gray-900">
+                      Administratören måste byta lösenord vid nästa inloggning.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label>PIN-kod (snabbyte)</Label>
