@@ -22,10 +22,9 @@ const baseRecord = {
 };
 
 describe("calculateShelfLifeStatus regression", () => {
-  it("invalid/missing dates ger Reklamation med requiredDays lika med shelf_lifetime_days", () => {
-    // 2024-04-01 → 2024-04-23 = 22 dagar kvar, shelf life 224 → kräver 224. 22 < 224 → Reklamation
+  it("beräknar dubblerad miniminivå för kortare hållbarhet", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-04-23", 224);
-    expect(result.requiredDays).toBe(224);
+    expect(result.requiredDays).toBe(448);
     expect(result.status).toBe("Reklamation");
   });
 

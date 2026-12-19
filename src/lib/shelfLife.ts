@@ -44,9 +44,13 @@ export interface FilterOptions {
   excludedCategories?: string[];
 }
 
+const DAYS_PER_MONTH = 30;
+const LONG_SHELF_LIFE_THRESHOLD_DAYS = 18 * DAYS_PER_MONTH;
+const LONG_SHELF_LIFE_MINIMUM_DAYS = 9 * DAYS_PER_MONTH;
+
 /**
  * Core shelf life status calculation using Coop's rules:
- * - requiredDays = shelf_lifetime_days (direct comparison, no halving)
+ * - Double the current minimum; if it exceeds 18 months, require 9 months instead.
  * If either date is missing, treats as Reklamation (for UI purposes).
  */
 export function calculateShelfLifeStatus(
@@ -87,11 +91,18 @@ export function calculateShelfLifeStatus(
 
   const deliveryMs = parseDate(deliveryDate);
   const bestBeforeMs = parseDate(bestBeforeDate);
+  const doubledMinimumDays = totalShelfLifeDays * 2;
+  const requiredDays =
+    totalShelfLifeDays <= 0
+      ? 0
+      : doubledMinimumDays > LONG_SHELF_LIFE_THRESHOLD_DAYS
+        ? LONG_SHELF_LIFE_MINIMUM_DAYS
+        : doubledMinimumDays;
 
   if (deliveryMs === null || bestBeforeMs === null) {
     return {
       remainingDays: 0,
-      requiredDays: totalShelfLifeDays <= 0 ? 0 : totalShelfLifeDays,
+      requiredDays,
       status: "Reklamation",
       percentageLeft: 0,
     };
@@ -99,7 +110,6 @@ export function calculateShelfLifeStatus(
 
   const msPerDay = 1000 * 60 * 60 * 24;
   const remainingDays = Math.floor((bestBeforeMs - deliveryMs) / msPerDay);
-  const requiredDays = totalShelfLifeDays <= 0 ? 0 : totalShelfLifeDays;
 
   return {
     remainingDays,

@@ -164,7 +164,12 @@ type DeliveryCategoryMapping = {
 };
 
 type ShelfLifeSortKey =
-  "product_name" | "brand" | "shelf_lifetime_days" | "expiry_date" | "arrival_date" | "status";
+  | "product_name"
+  | "brand"
+  | "shelf_lifetime_days"
+  | "expiry_date"
+  | "arrival_date"
+  | "remaining_days";
 
 type ReclamationSortKey =
   | "sap_article_id"
@@ -3711,6 +3716,14 @@ function ErstatningsCheckPage() {
     const withStatus = shelfLifeRecords.map((record) => ({
       record,
       status: getShelfLifeStatus(record),
+      remainingDays:
+        record.arrival_date && record.expiry_date
+          ? calculateShelfLifeStatus(
+              record.arrival_date,
+              record.expiry_date,
+              record.shelf_lifetime_days,
+            ).remainingDays
+          : null,
     }));
 
     const filtered = withStatus
@@ -3842,8 +3855,10 @@ function ErstatningsCheckPage() {
           : 1;
       if (leftMissing !== rightMissing) return leftMissing - rightMissing;
       for (const sort of shelfLifeSort) {
-        const leftRaw = sort.key === "status" ? a.status : (a.record[sort.key] ?? "");
-        const rightRaw = sort.key === "status" ? b.status : (b.record[sort.key] ?? "");
+        const leftRaw =
+          sort.key === "remaining_days" ? (a.remainingDays ?? "") : (a.record[sort.key] ?? "");
+        const rightRaw =
+          sort.key === "remaining_days" ? (b.remainingDays ?? "") : (b.record[sort.key] ?? "");
 
         let comparison: number;
 
@@ -3859,31 +3874,16 @@ function ErstatningsCheckPage() {
           else if (!hasLeft && hasRight) comparison = -1;
           else if (!hasLeft && !hasRight) comparison = 0;
           else comparison = leftDate - rightDate;
-        } else if (sort.key === "shelf_lifetime_days") {
+        } else if (sort.key === "shelf_lifetime_days" || sort.key === "remaining_days") {
           // Numeric sort: treat "Ej angiven" (null/0/NaN) as lowest so numbers come first
-          const aNum = a.record.shelf_lifetime_days ?? 0;
-          const bNum = b.record.shelf_lifetime_days ?? 0;
-          const aIsEmpty = !aNum || Number.isNaN(Number(aNum));
-          const bIsEmpty = !bNum || Number.isNaN(Number(bNum));
+          const aNum = leftRaw;
+          const bNum = rightRaw;
+          const aIsEmpty = aNum === "" || Number.isNaN(Number(aNum));
+          const bIsEmpty = bNum === "" || Number.isNaN(Number(bNum));
 
           if (aIsEmpty && !bIsEmpty) comparison = -1;
           else if (!aIsEmpty && bIsEmpty) comparison = 1;
           else comparison = Number(aNum) - Number(bNum);
-        } else if (sort.key === "status") {
-          // Status ordering: Datum saknas < Hållbarhet saknas < SAKNAS I SAP < Kräver ersättning < OK
-          const statusOrder = {
-            "Datum saknas": 0,
-            "Hållbarhet saknas": 1,
-            "SAKNAS I SAP": 2,
-            "Kräver ersättning": 3,
-            OK: 4,
-            "": 5,
-          };
-          const aStatus = String(a.status ?? "");
-          const bStatus = String(b.status ?? "");
-          comparison =
-            (statusOrder[aStatus as keyof typeof statusOrder] ?? 99) -
-            (statusOrder[bStatus as keyof typeof statusOrder] ?? 99);
         } else {
           comparison = String(leftRaw).localeCompare(String(rightRaw), "sv", {
             numeric: true,
@@ -4914,52 +4914,56 @@ function ErstatningsCheckPage() {
 
       {/* Alerts */}
       {importError && (
-        <Alert variant="destructive" className="mb-4 flex items-start justify-between gap-3">
+        <Alert variant="destructive" className="mb-4">
           <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>{importError}</AlertDescription>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="-mr-2 -mt-2 shrink-0"
-            onClick={() => setImportError(null)}
-            aria-label="Stäng meddelande"
-            title="Stäng meddelande"
-          >
-            <X size={16} />
-          </Button>
+          <div className="flex items-start justify-between gap-3">
+            <AlertDescription className="flex-1">{importError}</AlertDescription>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="-mr-2 -mt-2 shrink-0"
+              onClick={() => setImportError(null)}
+              aria-label="Stäng meddelande"
+              title="Stäng meddelande"
+            >
+              <X size={16} />
+            </Button>
+          </div>
         </Alert>
       )}
       {importSuccess && (
-        <Alert className="mb-4 flex items-start justify-between gap-3">
+        <Alert className="mb-4">
           <CheckCircle2 className="h-4 w-4" />
-          <div className="flex-1">
-            <AlertDescription>{importSuccess}</AlertDescription>
-            {importedSapArticleIds.size > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2 flex items-center gap-1"
-                onClick={() => void undoImport()}
-                disabled={isLoading}
-              >
-                <RotateCcw size={14} />
-                Ångra uppladdning
-              </Button>
-            )}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex-1">
+              <AlertDescription>{importSuccess}</AlertDescription>
+              {importedSapArticleIds.size > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 flex items-center gap-1"
+                  onClick={() => void undoImport()}
+                  disabled={isLoading}
+                >
+                  <RotateCcw size={14} />
+                  Ångra uppladdning
+                </Button>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="-mr-2 -mt-2 shrink-0"
+              onClick={() => setImportSuccess(null)}
+              aria-label="Stäng meddelande"
+              title="Stäng meddelande"
+            >
+              <X size={16} />
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="-mr-2 -mt-2 shrink-0"
-            onClick={() => setImportSuccess(null)}
-            aria-label="Stäng meddelande"
-            title="Stäng meddelande"
-          >
-            <X size={16} />
-          </Button>
         </Alert>
       )}
 
@@ -5417,19 +5421,6 @@ function ErstatningsCheckPage() {
                   <SelectItem value="denna_månad">Denna månad</SelectItem>
                 </SelectContent>
               </Select>
-              {deliveryDateFilter && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-9 rounded-xl px-2 text-sm text-gray-500 hover:text-gray-900"
-                  onClick={() => setDeliveryDateFilter("")}
-                  title="Rensa leveransdatum-filter"
-                >
-                  <X size={14} className="mr-1" />
-                  Rensa
-                </Button>
-              )}
               <Button
                 type="button"
                 variant={hideOkRecords ? "default" : "outline"}
@@ -5518,8 +5509,8 @@ function ErstatningsCheckPage() {
                     <span>
                       {entry.key === "shelf_lifetime_days"
                         ? "Hållbarhet"
-                        : entry.key === "status"
-                          ? "Status"
+                        : entry.key === "remaining_days"
+                          ? "Kvarvarande dagar"
                           : entry.key === "expiry_date"
                             ? "Bäst-före"
                             : entry.key === "arrival_date"
@@ -5555,10 +5546,9 @@ function ErstatningsCheckPage() {
                             ],
                             ["Bäst-före-datum", "expiry_date"],
                             ["Leveransdatum", "arrival_date"],
-                            ["Status", "status"],
-                            ["SAP Produkt-ID", "sap_article_id"],
+                            ["Kvarvarande dagar vid leverans", "remaining_days"],
                           ] as [string, ShelfLifeSortKey][]
-                        ).map(([label, key], idx) => {
+                        ).map(([label, key]) => {
                           const sortEntry = shelfLifeSort.find((s) => s.key === key);
                           const sortOrder = shelfLifeSort.findIndex((s) => s.key === key);
                           return (
@@ -5568,7 +5558,7 @@ function ErstatningsCheckPage() {
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-auto px-0 font-medium"
+                                  className="h-auto border-0 px-0 font-medium"
                                   onClick={(e) => {
                                     if (e.shiftKey) {
                                       e.preventDefault();
@@ -5606,7 +5596,7 @@ function ErstatningsCheckPage() {
                                     type="button"
                                     variant="ghost"
                                     size="sm"
-                                    className="h-auto w-auto p-0 opacity-50 hover:opacity-100"
+                                    className="h-auto w-auto border-0 p-0 opacity-50 hover:opacity-100"
                                     onClick={() => removeShelfLifeSort(key)}
                                     title="Ta bort sortering"
                                   >
@@ -5617,6 +5607,7 @@ function ErstatningsCheckPage() {
                             </TableHead>
                           );
                         })}
+                        <TableHead>Status</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -5629,7 +5620,7 @@ function ErstatningsCheckPage() {
                         if (idx < _bufferStart || idx > _bufferEnd) {
                           return (
                             <TableRow key={record.id} className="h-[36px]">
-                              <TableCell colSpan={7} className="py-0" />
+                              <TableCell colSpan={8} className="py-0" />
                             </TableRow>
                           );
                         }
@@ -5811,6 +5802,9 @@ function ErstatningsCheckPage() {
                       record.expiry_date,
                       record.shelf_lifetime_days,
                     );
+                    const isOneDayBelowMinimum =
+                      assessment.remainingDays === assessment.requiredDays - 1 &&
+                      record.shelf_lifetime_days * 2 <= 18 * 30;
                     const arrivalDateText = record.arrival_date
                       ? new Date(record.arrival_date).toLocaleDateString("sv-SE")
                       : "—";
@@ -5851,7 +5845,19 @@ function ErstatningsCheckPage() {
                                   })()
                                 : "—"}
                             </div>
-                            <div className="text-xs">
+                            <div className="flex items-center justify-end gap-1 text-xs">
+                              {isOneDayBelowMinimum && (
+                                <span
+                                  title="En dag under miniminivån – kontrollera bedömningen"
+                                  className="shrink-0"
+                                >
+                                  <AlertTriangle
+                                    size={13}
+                                    className="text-amber-600"
+                                    aria-label="En dag under miniminivån – kontrollera bedömningen"
+                                  />
+                                </span>
+                              )}
                               {assessment?.status === "Reklamation"
                                 ? `Anledning: Kvarvarande ${assessment?.remainingDays ?? "—"} dagar är under miniminivån ${assessment?.requiredDays ?? "—"} dagar`
                                 : assessment?.status === "OK"

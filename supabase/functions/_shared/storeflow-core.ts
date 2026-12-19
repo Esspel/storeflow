@@ -17,6 +17,12 @@ function requireStore(ctx: ApiKeyContext, storeId: string | null | undefined) {
     throw new ScopeError("Nyckeln har inte åtkomst till denna butik.", 403);
 }
 
+function getMinimumShelfLifeDays(minimumShelfLifeDays: number): number {
+  if (minimumShelfLifeDays <= 0) return 0;
+  const doubledMinimumDays = minimumShelfLifeDays * 2;
+  return doubledMinimumDays > 18 * 30 ? 9 * 30 : doubledMinimumDays;
+}
+
 // Sanitize HTML from user input to prevent XSS when stored data is rendered.
 // Uses a simple escape approach since DOMPurify is not a dependency.
 function htmlEscape(text: string): string {
@@ -1275,8 +1281,7 @@ export async function calculateShelfLifeRulesHandler(
   const expiryDate = new Date(expiry_date);
   const daysRemaining = Math.floor((expiryDate - arrivalDate) / (1000 * 60 * 60 * 24));
 
-  // Beräkna minsta kravda hållbarhet (direkt jämförelse mot shelf_lifetime_days)
-  const minRequiredDays = shelf_lifetime_days;
+  const minRequiredDays = getMinimumShelfLifeDays(shelf_lifetime_days);
 
   const isFlagged = daysRemaining < minRequiredDays;
 
@@ -1326,7 +1331,7 @@ export async function getShelfLifeForProductsHandler(
         (expiry.getTime() - arrival.getTime()) / (1000 * 60 * 60 * 24),
       );
 
-      const minRequired = record.shelf_lifetime_days;
+      const minRequired = getMinimumShelfLifeDays(record.shelf_lifetime_days);
 
       const isFlagged = daysRemaining < minRequired;
 
@@ -1388,7 +1393,7 @@ export async function generateShelfLifeZipHandler(
     const expiryDate = new Date(expiry_date);
     const daysRemaining = Math.floor((expiryDate - arrivalDate) / (1000 * 60 * 60 * 24));
 
-    const minRequiredDays = shelf_lifetime_days;
+    const minRequiredDays = getMinimumShelfLifeDays(shelf_lifetime_days);
 
     const isFlagged = daysRemaining < minRequiredDays;
 
@@ -1406,7 +1411,7 @@ export async function generateShelfLifeZipHandler(
         compensation_price_ore: shelfLife.compensation_price_ore,
         reason:
           daysRemaining < minRequiredDays
-            ? `Kvarvarande ${daysRemaining} dagar < minsta ${minRequiredDays} dagar (total hållbarhet ${shelf_lifetime_days} dagar)`
+            ? `Kvarvarande ${daysRemaining} dagar < minsta ${minRequiredDays} dagar`
             : "",
       });
     }
@@ -1501,7 +1506,7 @@ export async function groupShelfLifeByDeliveryHandler(
     const expiryDate = new Date(expiry_date);
     const daysRemaining = Math.floor((expiryDate - arrivalDate) / (1000 * 60 * 60 * 24));
 
-    const minRequiredDays = shelf_lifetime_days;
+    const minRequiredDays = getMinimumShelfLifeDays(shelf_lifetime_days);
 
     const isFlagged = daysRemaining < minRequiredDays;
 
@@ -1519,7 +1524,7 @@ export async function groupShelfLifeByDeliveryHandler(
         compensation_price_ore: shelfLife.compensation_price_ore,
         delivery_number: shelfLife.delivery_number || "OKÄND",
         temperature_zone: shelfLife.temperature_zone || "torr",
-        reason: `Kvarvarande ${daysRemaining} dagar < minsta ${minRequiredDays} dagar (total hållbarhet ${shelf_lifetime_days} dagar)`,
+        reason: `Kvarvarande ${daysRemaining} dagar < minsta ${minRequiredDays} dagar`,
       });
     }
   }
