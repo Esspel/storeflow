@@ -30,6 +30,7 @@ const AUTH_CONTEXT_PATH = path.join(__dirname, "../lib/auth-context.tsx");
 const AUTH_PATH = path.join(__dirname, "../lib/auth.ts");
 const ROOT_PATH = path.join(__dirname, "../routes/__root.tsx");
 const LOGIN_PATH = path.join(__dirname, "../routes/login.tsx");
+const QUICK_SWITCH_PATH = path.join(__dirname, "../../supabase/functions/quick-switch/index.ts");
 
 describe("reload session resilience", () => {
   it("uses trust-first session restoration (restores from IDB without waiting for network)", () => {
@@ -100,5 +101,14 @@ describe("reload session resilience", () => {
     expect(source, "Login should call login with username/password").toContain(
       "login(username, password)",
     );
+  });
+
+  it("quick login clears forced password change for PIN/barcode users", () => {
+    const source = fs.readFileSync(QUICK_SWITCH_PATH, "utf-8");
+
+    expect(source).toMatch(
+      /\.update\(\{[\s\S]*?must_change_password: false,[\s\S]*?\}\)\s*\.eq\("id", userId\)/,
+    );
+    expect(source).toMatch(/const appUser = \{[\s\S]*?must_change_password: false,/);
   });
 });

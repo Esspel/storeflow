@@ -3087,18 +3087,15 @@ function ErstatningsCheckPage() {
   async function getReplacementStatisticsSignature(
     table: ReplacementStatisticsTableName,
   ): Promise<ReplacementStatisticsSignature> {
-    const { data, error, count } = await supabaseClient
+    const { data, error } = await supabaseClient
       .from(table)
-      .select(
-        "id, updated_at",
-        { count: "exact" },
-      )
+      .select("id, updated_at")
       .order("updated_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(1);
     if (error) throw error;
     return {
-      count: count ?? 0,
+      count: null,
       updatedAt: data?.[0]?.updated_at ?? null,
       id: data?.[0]?.id ?? null,
     };

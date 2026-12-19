@@ -38,8 +38,7 @@ export function canIncrementallyMergeReplacementStatistics(
   return Boolean(
     cached &&
     (cached.signature.count === null || cached.data.length === cached.signature.count) &&
-    signature.count !== null &&
-    signature.count >= cached.data.length &&
+    (signature.count === null || signature.count >= cached.data.length) &&
     cached.signature.updatedAt,
   );
 }

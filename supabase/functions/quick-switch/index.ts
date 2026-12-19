@@ -270,7 +270,11 @@ Deno.serve(async (req: Request) => {
     // Update last_login and set active_store_id
     await supabase
       .from("app_users")
-      .update({ last_login: new Date().toISOString(), active_store_id: store_id })
+      .update({
+        last_login: new Date().toISOString(),
+        active_store_id: store_id,
+        must_change_password: false,
+      })
       .eq("id", userId);
 
     // Ensure hidden_pages is available even if lookup_user_by_barcode didn't include it
@@ -294,7 +298,7 @@ Deno.serve(async (req: Request) => {
       store_id: userData.store_id ?? null,
       active_store_id: store_id,
       is_active: true,
-      must_change_password: userData.must_change_password ?? false,
+      must_change_password: false,
       last_login: userData.last_login,
       created_at: userData.created_at,
       hierarchy_level: userData.hierarchy_level ?? null,

@@ -22,6 +22,21 @@ describe("canIncrementallyMergeReplacementStatistics", () => {
     ).toBe(true);
   });
 
+  it("allows incremental refresh when the current signature omits an exact row count", () => {
+    const cached: ReplacementStatisticsTableCache = {
+      signature: { count: null, updatedAt: "2026-01-01T00:00:00Z", id: "row-2" },
+      data: [{ id: "row-1" }, { id: "row-2" }],
+    };
+
+    expect(
+      canIncrementallyMergeReplacementStatistics(cached, {
+        count: null,
+        updatedAt: "2026-01-02T00:00:00Z",
+        id: "row-3",
+      }),
+    ).toBe(true);
+  });
+
   it("requires a full refresh if the database row count fell below the cached data", () => {
     const cached: ReplacementStatisticsTableCache = {
       signature: { count: null, updatedAt: "2026-01-01T00:00:00Z", id: "row-2" },
