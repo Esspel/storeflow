@@ -65,6 +65,7 @@ import {
   type KundrundaResponse,
   type KundrundaResponseImage,
   type AppUser,
+  APP_USER_SAFE_SELECT,
   logAudit,
   mittCoopUrl,
   mittCoopSearchUrl,
@@ -473,7 +474,7 @@ function KundrundaPage() {
     if (activeStore) {
       supabase
         .from("user_stores")
-        .select("user:app_users(*)")
+        .select(`user:app_users(${APP_USER_SAFE_SELECT})`)
         .eq("store_id", activeStore.id)
         .then(({ data }) => {
           if (data)
@@ -484,7 +485,7 @@ function KundrundaPage() {
     } else {
       supabase
         .from("app_users")
-        .select("*")
+        .select(APP_USER_SAFE_SELECT)
         .eq("is_active", true)
         .then(({ data }) => {
           if (data) setStoreUsers(data as AppUser[]);

@@ -12,6 +12,7 @@ import {
 import type { IconComponent } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
+import { getQuickSwitchUsers } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { getKundrundaAssignmentsThisWeek, isPageHidden, supabase } from "@/lib/supabase";
@@ -24,23 +25,24 @@ export const Route = createFileRoute("/")({
 function HubPage() {
   const { user, activeStore } = useAuth();
   const navigate = useNavigate();
-  const [missingPinUsers, setMissingPinUsers] = useState<
-    { id: string; display_name: string; username: string }[]
-  >([]);
+  const [missingPinUsers, setMissingPinUsers] = useState<{ id: string; display_name: string }[]>([]);
 
   // Varning för chefer/admin om användare utan PIN i aktuell butik
   const isManager = user?.role === "manager" || user?.role === "admin";
   useEffect(() => {
     if (!user || !isManager || !activeStore?.id) return;
-    (async () => {
-      const { data } = await supabase
-        .from("app_users")
-        .select("id, display_name, username, quick_pin_hash, is_active")
-        .eq("store_id", activeStore.id)
-        .is("quick_pin_hash", null)
-        .is("is_active", true);
-      if (data) setMissingPinUsers(data as typeof missingPinUsers);
-    })();
+    getQuickSwitchUsers(activeStore.id)
+      .then((users) =>
+        setMissingPinUsers(
+          users
+            .filter((user) => user.has_pin === false)
+            .map(({ id, display_name }) => ({ id, display_name })),
+        ),
+      )
+      .catch((error: unknown) => {
+        console.error("Quick-login PIN status lookup failed:", error);
+        setMissingPinUsers([]);
+      });
   }, [user, isManager, activeStore?.id]);
 
   const firstName = user?.display_name?.split(" ")[0] ?? "";
@@ -92,7 +94,7 @@ function HubPage() {
                   {missingPinUsers.map((u) => (
                     <li key={u.id} className="flex items-center gap-2">
                       <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-                      <span className="font-medium">{u.display_name || u.username}</span>
+                      <span className="font-medium">{u.display_name || "Okänd användare"}</span>
                     </li>
                   ))}
                 </ul>

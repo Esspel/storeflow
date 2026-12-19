@@ -8,7 +8,7 @@ import {
   TriangleAlert as AlertTriangle,
   Users,
 } from "@/components/icons";
-import { supabase, type AppUser } from "@/lib/supabase";
+import { APP_USER_SAFE_SELECT, supabase, type AppUser } from "@/lib/supabase";
 import { localDateStr, midnightStockholm } from "@/lib/task-utils";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader, StatCard } from "@/components/page-header";
@@ -117,7 +117,7 @@ function BelastningPage() {
     // Fetch all store users
     const { data: userStoreRows } = await supabase
       .from("user_stores")
-      .select("user:app_users(*)")
+      .select(`user:app_users(${APP_USER_SAFE_SELECT})`)
       .eq("store_id", activeStore.id);
 
     const storeUsers = ((userStoreRows ?? []) as unknown as { user: AppUser }[])

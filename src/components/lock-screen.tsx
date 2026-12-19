@@ -3,7 +3,8 @@ import { Camera, Check, Delete, ScanBarcode, Search, X, Zap } from "@/components
 import { cn } from "@/lib/utils";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { useBarcodeContext } from "@/lib/barcode-context";
-import { supabase, type AppUser } from "@/lib/supabase";
+import { getQuickSwitchUsers } from "@/lib/auth";
+import type { AppUser } from "@/lib/supabase";
 
 const CameraScanner = React.lazy(() =>
   import("@/components/camera-scanner").then((m) => ({ default: m.CameraScanner })),
@@ -26,7 +27,6 @@ type QuickUser = {
   display_name: string;
   role: string;
   has_pin: boolean;
-  has_barcode: boolean;
 };
 
 export function LockScreen({ currentUser, activeStoreId, onUnlock, onCancel }: Props) {
@@ -140,35 +140,26 @@ export function LockScreen({ currentUser, activeStoreId, onUnlock, onCancel }: P
     const startLoadingUsers = () => setLoadingUsers(true);
     startLoadingUsers();
 
-    supabase
-      .from("user_stores")
-      .select("user:app_users(id, display_name, role, quick_pin_hash, barcode_id)")
-      .eq("store_id", activeStoreId)
-      .then(({ data }) => {
-        if (!isMounted) return; // Förhindra state-uppdatering om komponenten hinner avmonteras
-
-        const users = (data ?? [])
-          .map(
-            (r: { user: unknown }) =>
-              r.user as {
-                id: string;
-                display_name: string;
-                role: string;
-                quick_pin_hash: string | null;
-                barcode_id: string | null;
-              },
-          )
-          .filter(Boolean)
-          .filter((u) => u.id !== currentUser.id)
-          .map((u) => ({
-            id: u.id,
-            display_name: u.display_name,
-            role: u.role,
-            has_pin: !!u.quick_pin_hash,
-            has_barcode: !!u.barcode_id,
-          }));
-
-        setStoreUsers(users);
+    getQuickSwitchUsers(activeStoreId)
+      .then((users) => {
+        if (!isMounted) return;
+        setStoreUsers(
+          users
+            .filter((user) => user.id !== currentUser.id)
+            .map((user) => ({
+              id: user.id,
+              display_name: user.display_name,
+              role: user.role ?? "employee",
+              has_pin: user.has_pin ?? false,
+            })),
+        );
+        setLoadingUsers(false);
+      })
+      .catch((err: unknown) => {
+        console.error("Lock-screen user lookup failed:", err);
+        if (!isMounted) return;
+        setStoreUsers([]);
+        setError("Användare kunde inte hämtas. Försök igen.");
         setLoadingUsers(false);
       });
 

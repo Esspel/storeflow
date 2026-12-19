@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Store, ArrowRight } from "@/components/icons";
-import { supabase } from "@/lib/supabase";
+import { getQuickLoginStores, getQuickSwitchUsers } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { Button } from "@/components/ui/button";
@@ -18,18 +18,22 @@ function QuickLoginPage() {
   const { quickSwitch } = useAuth();
   const [userId, setUserId] = useState("");
   const [pin, setPin] = useState("");
-  const [stores, setStores] = useState<{ id: string; name: string; city?: string }[]>([]);
-  const [users, setUsers] = useState<{ id: string; username: string; display_name: string }[]>([]);
+  const [stores, setStores] = useState<{ id: string; name: string; city: string | null }[]>([]);
+  const [usersForStore, setUsersForStore] = useState<{
+    storeId: string;
+    users: { id: string; display_name: string }[];
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [autoStoreName, setAutoStoreName] = useState<string | null>(null);
 
   // 1. Hämta butiker
   useEffect(() => {
-    (async () => {
-      const { data } = await supabase.from("stores").select("id, name, city").order("name");
-      if (data) setStores(data);
-    })();
+    getQuickLoginStores()
+      .then(setStores)
+      .catch((err: unknown) => {
+        console.error("Quick-login store lookup failed:", err);
+        setError("Butiker kunde inte hämtas. Försök igen.");
+      });
   }, []);
 
   // 2. Cookie-baserad butik (tidigare IP-matchning — borttagen pga Cloudflare-proxy)
@@ -56,14 +60,8 @@ function QuickLoginPage() {
   const [storeIdFromCookie] = useState(() => getCookieStoreId());
 
   const [storeId, setStoreId] = useState(() => storeIdFromCookie || "");
-
-  // Uppdatera autoStoreName när butiker laddas eller cookie-butik ändras
-  useEffect(() => {
-    if (storeIdFromCookie) {
-      const s = stores.find((st) => st.id === storeIdFromCookie);
-      if (s?.name) setAutoStoreName(s.name);
-    }
-  }, [stores, storeIdFromCookie]);
+  const autoStoreName = stores.find((store) => store.id === storeIdFromCookie)?.name ?? null;
+  const users = usersForStore?.storeId === storeId ? usersForStore.users : [];
 
   // 3. Spara butik i cookie när användaren väljer
   useEffect(() => {
@@ -72,52 +70,15 @@ function QuickLoginPage() {
 
   // 3. Hämta användare för vald butik
   useEffect(() => {
-    if (!storeId) {
-      setUsers([]);
-      setUserId("");
-      return;
-    }
+    if (!storeId) return;
 
-    (async () => {
-      setUserId(""); // Nollställ vald användare när butik ändras
-
-      // Hämta användare kopplade via user_stores för butiken
-      const userStoresRes = await supabase
-        .from("user_stores")
-        .select("user_id")
-        .eq("store_id", storeId);
-
-      const userIds = (userStoresRes.data || []).map((row: any) => row.user_id);
-
-      // Hämta användare via direct store_id på app_users (primär butik)
-      const directUsersRes = await supabase
-        .from("app_users")
-        .select("id, username, display_name")
-        .eq("store_id", storeId)
-        .eq("is_active", true);
-      const usersFromStoresRes =
-        userIds.length > 0
-          ? await supabase
-              .from("app_users")
-              .select("id, username, display_name")
-              .in("id", userIds)
-              .eq("is_active", true)
-          : { data: [] };
-      const usersFromStores = usersFromStoresRes.data || [];
-      const directUsers = directUsersRes.data || [];
-
-      // Slå ihop och ta bort dubbletter baserat på id
-      const combinedMap = new Map<string, { id: string; username: string; display_name: string }>();
-      [...usersFromStores, ...directUsers].forEach((u) => {
-        if (u && u.id) combinedMap.set(u.id, u);
+    getQuickSwitchUsers(storeId)
+      .then((users) => setUsersForStore({ storeId, users }))
+      .catch((err: unknown) => {
+        console.error("Quick-login user lookup failed:", err);
+        setUsersForStore({ storeId, users: [] });
+        setError("Användare kunde inte hämtas. Försök igen.");
       });
-
-      const uniqueUsers = Array.from(combinedMap.values()).sort((a, b) =>
-        (a.display_name || a.username).localeCompare(b.display_name || b.username),
-      );
-
-      setUsers(uniqueUsers);
-    })();
   }, [storeId]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -274,7 +235,12 @@ function QuickLoginPage() {
             <select
               id="store"
               value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
+              onChange={(e) => {
+                setStoreId(e.target.value);
+                setUserId("");
+                setPin("");
+                setError("");
+              }}
               className="mt-2 w-full rounded-xl border border-coop-gray-300 bg-white px-4 py-3 text-base text-coop-gray-900 focus:outline-none focus:ring-2 focus:ring-coop-gron-500 focus:ring-offset-1"
               required
             >
@@ -303,7 +269,7 @@ function QuickLoginPage() {
               <option value="">Välj användare...</option>
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.display_name || u.username}
+                  {u.display_name || "Okänd användare"}
                 </option>
               ))}
             </select>

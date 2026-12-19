@@ -3220,13 +3220,16 @@ function ErstatningsCheckPage() {
   ): Promise<ReplacementStatisticsSignature> {
     const { data, error, count } = await supabaseClient
       .from(table)
-      .select("id, updated_at", { count: "exact" })
+      .select(
+        "id, updated_at",
+        table === "store_product_deliveries" ? undefined : { count: "exact" },
+      )
       .order("updated_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(1);
     if (error) throw error;
     return {
-      count: count ?? 0,
+      count: table === "store_product_deliveries" ? null : (count ?? 0),
       updatedAt: data?.[0]?.updated_at ?? null,
       id: data?.[0]?.id ?? null,
     };
@@ -3243,11 +3246,16 @@ function ErstatningsCheckPage() {
     ) => boolean,
   ): Promise<ReplacementStatisticsTableCache> {
     if (cached && isFresh(cached, signature)) return cached;
-    if (!cached || cached.data.length !== cached.signature.count || signature.count < cached.data.length) {
+    if (signature.count === null) {
       return fetchFullReplacementStatisticsTable(table, columns, signature);
     }
 
-    if (!cached.signature.updatedAt) {
+    if (
+      !cached ||
+      cached.data.length !== cached.signature.count ||
+      signature.count < cached.data.length ||
+      !cached.signature.updatedAt
+    ) {
       return fetchFullReplacementStatisticsTable(table, columns, signature);
     }
 
@@ -3261,7 +3269,6 @@ function ErstatningsCheckPage() {
       1000,
       cached.signature.updatedAt,
     );
-
     const mergedSnapshot = mergeReplacementStatisticsRows(cached, changedRows, signature);
     if (!mergedSnapshot) {
       return fetchFullReplacementStatisticsTable(table, columns, signature);

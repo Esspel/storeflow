@@ -3,7 +3,7 @@ const DB_VERSION = 1;
 const STORE_NAME = "snapshots";
 
 export type ReplacementStatisticsSignature = {
-  count: number;
+  count: number | null;
   updatedAt: string | null;
   id: string | null;
 };
@@ -39,7 +39,7 @@ export function mergeReplacementStatisticsRows(
   const rows = new Map<string, Record<string, any>>();
   for (const row of cached.data) rows.set(String(row.id), row);
   for (const row of changedRows) rows.set(String(row.id), row);
-  if (rows.size !== signature.count) return null;
+  if (signature.count !== null && rows.size !== signature.count) return null;
   return { signature, data: Array.from(rows.values()) };
 }
 

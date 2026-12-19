@@ -5,7 +5,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, json } from "../_shared/cors.ts";
-import { serviceRoleClient } from "../_shared/auth.ts";
+import { authenticateAppSession, serviceRoleClient } from "../_shared/auth.ts";
 
 // Issued quick-switch sessions last 8 hours (a full shift)
 const SESSION_TTL_HOURS = 8;
@@ -17,7 +17,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     let body: {
-      mode?: "pin" | "barcode";
+      mode?: "lookup" | "pin" | "barcode";
       user_id?: string;
       pin?: string;
       barcode?: string;
@@ -32,12 +32,106 @@ Deno.serve(async (req: Request) => {
 
     const { mode, store_id } = body;
 
-    if (!store_id) {
+    if (mode !== "lookup" && !store_id) {
       return json({ error: "store_id krävs." }, 400);
     }
 
     // Skapa databasklient med service role för autentiserings- och sessionshantering
     const supabase = serviceRoleClient();
+
+    if (mode === "lookup") {
+      if (!store_id) {
+        const { data: stores, error } = await supabase
+          .from("stores")
+          .select("id, name, city")
+          .eq("is_active", true)
+          .order("name");
+
+        if (error) {
+          console.error("quick-switch store lookup failed:", error);
+          return json({ error: "Butiker kunde inte hämtas." }, 500);
+        }
+
+        return json({ stores: stores ?? [] }, 200);
+      }
+
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(store_id)) {
+        return json({ error: "Ogiltig butik." }, 400);
+      }
+
+      const { data: store, error: storeError } = await supabase
+        .from("stores")
+        .select("id")
+        .eq("id", store_id)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (storeError) {
+        console.error("quick-switch active store lookup failed:", storeError);
+        return json({ error: "Butik kunde inte verifieras." }, 500);
+      }
+      if (!store) {
+        return json({ error: "Butiken hittades inte." }, 404);
+      }
+
+      const { data: assignments, error: assignmentsError } = await supabase
+        .from("user_stores")
+        .select("user_id")
+        .eq("store_id", store_id);
+      if (assignmentsError) {
+        console.error("quick-switch user assignment lookup failed:", assignmentsError);
+        return json({ error: "Användare kunde inte hämtas." }, 500);
+      }
+
+      const { data: primaryUsers, error: primaryUsersError } = await supabase
+        .from("app_users")
+        .select("id")
+        .eq("store_id", store_id)
+        .eq("is_active", true);
+      if (primaryUsersError) {
+        console.error("quick-switch primary user lookup failed:", primaryUsersError);
+        return json({ error: "Användare kunde inte hämtas." }, 500);
+      }
+
+      const userIds = [
+        ...new Set([
+          ...(assignments ?? []).map((assignment) => assignment.user_id),
+          ...(primaryUsers ?? []).map((user) => user.id),
+        ]),
+      ];
+
+      if (userIds.length === 0) {
+        return json({ users: [] }, 200);
+      }
+
+      const { data: users, error: usersError } = await supabase
+        .from("app_users")
+        .select("id, display_name, role, quick_pin_hash, barcode_id")
+        .in("id", userIds)
+        .eq("is_active", true)
+        .order("display_name");
+
+      if (usersError) {
+        console.error("quick-switch user lookup failed:", usersError);
+        return json({ error: "Användare kunde inte hämtas." }, 500);
+      }
+
+      const session = await authenticateAppSession(req, supabase);
+      return json(
+        {
+          users: (users ?? []).map((user) =>
+            session
+              ? {
+                  id: user.id,
+                  display_name: user.display_name,
+                  role: user.role,
+                  has_pin: Boolean(user.quick_pin_hash),
+                }
+              : { id: user.id, display_name: user.display_name },
+          ),
+        },
+        200,
+      );
+    }
 
     let userId: string | null = null;
     let userData: Record<string, unknown> | null = null;
@@ -68,7 +162,7 @@ Deno.serve(async (req: Request) => {
       // Rate limit check: verify account not locked before attempting PIN
       const { data: userCheck } = await supabase
         .from("app_users")
-        .select("username, failed_login_count, locked_until")
+        .select("username, failed_login_count, locked_until, store_id")
         .eq("id", user_id)
         .single();
 
@@ -91,7 +185,7 @@ Deno.serve(async (req: Request) => {
         .eq("store_id", store_id)
         .maybeSingle();
 
-      if (!userStore) {
+      if (!userStore && userCheck?.store_id !== store_id) {
         return json({ error: "Användaren tillhör inte denna butik." }, 403);
       }
 
@@ -129,6 +223,13 @@ Deno.serve(async (req: Request) => {
 
     if (!userId || !userData) {
       return json({ error: "Autentisering misslyckades." }, 401);
+    }
+
+    if (userData.must_change_password === true) {
+      return json(
+        { error: "Logga in med lösenord och byt lösenord innan du använder snabb inloggning." },
+        403,
+      );
     }
 
     // Issue a new limited session (8h TTL)

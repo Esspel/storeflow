@@ -88,6 +88,7 @@ import {
   type ChecklistTemplateQuestion,
   type TaskAssignee,
   type UserGroup,
+  APP_USER_SAFE_SELECT,
   logAudit,
   uploadAttachment,
   getPublicUrl,
@@ -1042,7 +1043,7 @@ function TasksPage() {
     if (activeStore) {
       supabase
         .from("user_stores")
-        .select("user:app_users(*)")
+        .select(`user:app_users(${APP_USER_SAFE_SELECT})`)
         .eq("store_id", activeStore.id)
         .then(({ data }) => {
           if (data)
@@ -1060,7 +1061,7 @@ function TasksPage() {
     } else {
       supabase
         .from("app_users")
-        .select("*")
+        .select(APP_USER_SAFE_SELECT)
         .eq("is_active", true)
         .then(({ data }) => {
           if (data) setStoreUsers(data as AppUser[]);

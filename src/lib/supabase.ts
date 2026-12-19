@@ -30,6 +30,9 @@ export function setSessionToken(token: string | null) {
   _sessionToken = token;
 }
 
+export const APP_USER_SAFE_SELECT =
+  "id, username, display_name, role, role_manually_set, employee_group, store_id, active_store_id, is_active, must_change_password, last_login, created_at, hierarchy_level, forening_id, distrikt_id, hidden_pages";
+
 export type AppUser = {
   id: string;
   username: string;
@@ -43,7 +46,6 @@ export type AppUser = {
   must_change_password: boolean;
   last_login: string | null;
   created_at: string;
-  barcode_id?: string | null;
   // Enterprise hierarchy
   hierarchy_level?: "admin" | "hk" | "forening" | "distrikt" | "chef" | "anvandare";
   forening_id?: string | null;

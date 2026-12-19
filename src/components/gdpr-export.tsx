@@ -64,8 +64,16 @@ export function GdprExport() {
     // Resolve user by ID (uuid) or username
     const isUuid = /^[0-9a-f-]{36}$/i.test(q);
     const { data: user, error: userErr } = isUuid
-      ? await supabase.from("app_users").select("*").eq("id", q).maybeSingle()
-      : await supabase.from("app_users").select("*").eq("username", q.toLowerCase()).maybeSingle();
+      ? await supabase
+          .from("app_users")
+          .select("id, username, display_name, role, employee_group")
+          .eq("id", q)
+          .maybeSingle()
+      : await supabase
+          .from("app_users")
+          .select("id, username, display_name, role, employee_group")
+          .eq("username", q.toLowerCase())
+          .maybeSingle();
 
     if (userErr || !user) {
       setError("Ingen användare hittades med det angivna ID:t eller användarnamnet.");

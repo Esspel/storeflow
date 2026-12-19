@@ -1,4 +1,4 @@
-import { supabase, setSessionToken, type AppUser } from "./supabase";
+import { APP_USER_SAFE_SELECT, supabase, setSessionToken, type AppUser } from "./supabase";
 import {
   secureGetSession,
   secureSetSession,
@@ -10,6 +10,7 @@ import {
 const SECURE_LOGIN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/secure-login`;
 const REFRESH_SESSION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/refresh-session`;
 const PASSWORD_OPS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/password-ops`;
+const QUICK_SWITCH_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/quick-switch`;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
 // ─── Password operations via edge function ───────────────────────────────────
@@ -33,6 +34,69 @@ async function callPasswordOps<T>(body: Record<string, unknown>): Promise<T> {
     throw new Error(data?.error ?? "Lösenordsanropet misslyckades.");
   }
   return data as T;
+}
+
+export type QuickSwitchUser = {
+  id: string;
+  display_name: string;
+  role?: string;
+  has_pin?: boolean;
+};
+
+async function callQuickSwitchLookup<T>(body: { mode: "lookup"; store_id?: string }): Promise<T> {
+  const stored = await getStoredSession();
+  const res = await fetch(QUICK_SWITCH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${ANON_KEY}`,
+      ...(stored?.token ? { "x-session-token": stored.token } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error ?? "Snabbinloggningsuppgifter kunde inte hämtas.");
+  }
+  return data as T;
+}
+
+export async function getQuickLoginStores(): Promise<
+  { id: string; name: string; city: string | null }[]
+> {
+  const data = await callQuickSwitchLookup<{
+    stores: { id: string; name: string; city: string | null }[];
+  }>({ mode: "lookup" });
+  return data.stores;
+}
+
+export async function getQuickSwitchUsers(storeId: string): Promise<QuickSwitchUser[]> {
+  const data = await callQuickSwitchLookup<{ users: QuickSwitchUser[] }>({
+    mode: "lookup",
+    store_id: storeId,
+  });
+  return data.users;
+}
+
+export async function getCredentialStatus(): Promise<{ hasPin: boolean; hasBarcode: boolean }> {
+  const data = await callPasswordOps<{ has_pin: boolean; has_barcode: boolean }>({
+    action: "credential_status",
+  });
+  return { hasPin: data.has_pin, hasBarcode: data.has_barcode };
+}
+
+export async function checkBarcodeAvailable(
+  barcode: string,
+  targetUserId?: string,
+  storeIds?: string[],
+): Promise<boolean> {
+  const data = await callPasswordOps<{ available: boolean }>({
+    action: "check_barcode",
+    barcode,
+    target_user_id: targetUserId,
+    store_ids: storeIds,
+  });
+  return data.available;
 }
 
 /** Hash a password/PIN server-side. Throws on failure. */
@@ -186,7 +250,7 @@ export async function validateSession(token: string): Promise<ValidationResult> 
     } else if (session) {
       const { data: user, error: userErr } = await supabase
         .from("app_users")
-        .select("*")
+        .select(APP_USER_SAFE_SELECT)
         .eq("id", session.user_id)
         .eq("is_active", true)
         .maybeSingle();

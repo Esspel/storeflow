@@ -35,6 +35,9 @@ Deno.serve(async (req: Request) => {
       new_password?: string;
       password?: string;
       pin?: boolean;
+      barcode?: string;
+      target_user_id?: string;
+      store_ids?: string[];
     };
     try {
       body = await req.json();
@@ -44,6 +47,140 @@ Deno.serve(async (req: Request) => {
 
     const supabase = serviceRoleClient();
     const { action } = body;
+
+    if (action === "credential_status") {
+      const { data: user, error } = await supabase
+        .from("app_users")
+        .select("quick_pin_hash, barcode_id")
+        .eq("id", session.userId)
+        .maybeSingle();
+      if (error) {
+        console.error("credential status lookup failed:", error);
+        return json({ error: "Kunde inte hämta inloggningsstatus." }, 500);
+      }
+      if (!user) return json({ error: "Användaren hittades inte." }, 404);
+      return json(
+        { has_pin: Boolean(user.quick_pin_hash), has_barcode: Boolean(user.barcode_id) },
+        200,
+      );
+    }
+
+    if (action === "check_barcode") {
+      const barcode = body.barcode?.trim();
+      if (!barcode || barcode.length > 128) {
+        return json({ error: "Ange ett giltigt streckkods-ID." }, 400);
+      }
+
+      const isPrivileged = session.role === "admin" || session.role === "manager";
+      const targetUserId = body.target_user_id ?? session.userId;
+      if (!isPrivileged && targetUserId !== session.userId) {
+        return json({ error: "Behörighet saknas." }, 403);
+      }
+
+      const { data: target, error: targetError } = await supabase
+        .from("app_users")
+        .select("id, store_id")
+        .eq("id", targetUserId)
+        .maybeSingle();
+      if (targetError) {
+        console.error("barcode target lookup failed:", targetError);
+        return json({ error: "Användaren kunde inte verifieras." }, 500);
+      }
+      if (!target) return json({ error: "Användaren hittades inte." }, 404);
+
+      const { data: targetAssignments, error: targetAssignmentsError } = await supabase
+        .from("user_stores")
+        .select("store_id")
+        .eq("user_id", targetUserId);
+      if (targetAssignmentsError) {
+        console.error("barcode target store lookup failed:", targetAssignmentsError);
+        return json({ error: "Butikstillhörighet kunde inte verifieras." }, 500);
+      }
+
+      const requestedStoreIds = new Set(
+        body.store_ids ?? [
+          ...(targetAssignments ?? []).map((assignment) => assignment.store_id),
+          ...(target.store_id ? [target.store_id] : []),
+        ],
+      );
+
+      if ([...requestedStoreIds].some((id) => !/^[0-9a-f-]{36}$/i.test(id))) {
+        return json({ error: "Ogiltig butik." }, 400);
+      }
+
+      if (!isPrivileged) {
+        const { data: callerAssignments, error: callerAssignmentsError } = await supabase
+          .from("user_stores")
+          .select("store_id")
+          .eq("user_id", session.userId);
+        if (callerAssignmentsError) {
+          console.error("barcode caller store lookup failed:", callerAssignmentsError);
+          return json({ error: "Behörighet kunde inte verifieras." }, 500);
+        }
+
+        const callerStoreIds = new Set([
+          ...(callerAssignments ?? []).map((assignment) => assignment.store_id),
+          ...(session.storeId ? [session.storeId] : []),
+        ]);
+        if ([...requestedStoreIds].some((id) => !callerStoreIds.has(id))) {
+          return json({ error: "Du saknar behörighet för vald butik." }, 403);
+        }
+      } else if (session.role === "manager") {
+        const { data: callerAssignments, error: callerAssignmentsError } = await supabase
+          .from("user_stores")
+          .select("store_id")
+          .eq("user_id", session.userId);
+        if (callerAssignmentsError) {
+          console.error("barcode caller store lookup failed:", callerAssignmentsError);
+          return json({ error: "Behörighet kunde inte verifieras." }, 500);
+        }
+
+        const callerStoreIds = new Set([
+          ...(callerAssignments ?? []).map((assignment) => assignment.store_id),
+          ...(session.storeId ? [session.storeId] : []),
+        ]);
+        if (
+          targetUserId !== session.userId &&
+          ![...(targetAssignments ?? []).map((assignment) => assignment.store_id), target.store_id]
+            .filter(Boolean)
+            .some((id) => callerStoreIds.has(id as string))
+        ) {
+          return json({ error: "Du saknar behörighet för användaren." }, 403);
+        }
+        if ([...requestedStoreIds].some((id) => !callerStoreIds.has(id))) {
+          return json({ error: "Du saknar behörighet för vald butik." }, 403);
+        }
+      }
+
+      let candidateQuery = supabase
+        .from("app_users")
+        .select("id, store_id")
+        .eq("barcode_id", barcode);
+      if (targetUserId) candidateQuery = candidateQuery.neq("id", targetUserId);
+      const { data: candidates, error: candidateError } = await candidateQuery;
+      if (candidateError) {
+        console.error("barcode uniqueness lookup failed:", candidateError);
+        return json({ error: "Streckkoden kunde inte verifieras." }, 500);
+      }
+
+      if (!candidates?.length) return json({ available: true }, 200);
+      if (requestedStoreIds.size === 0) return json({ available: false }, 200);
+
+      const candidateIds = candidates.map((candidate) => candidate.id);
+      const { data: assignments, error: assignmentsError } = await supabase
+        .from("user_stores")
+        .select("user_id")
+        .in("user_id", candidateIds)
+        .in("store_id", [...requestedStoreIds]);
+      if (assignmentsError) {
+        console.error("barcode assignment uniqueness lookup failed:", assignmentsError);
+        return json({ error: "Streckkoden kunde inte verifieras." }, 500);
+      }
+
+      const duplicate = (assignments ?? []).length > 0 ||
+        candidates.some((candidate) => candidate.store_id && requestedStoreIds.has(candidate.store_id));
+      return json({ available: !duplicate }, 200);
+    }
 
     if (action === "change_password") {
       const { current_password, new_password } = body;

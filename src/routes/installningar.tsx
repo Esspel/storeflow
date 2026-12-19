@@ -24,7 +24,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase, logAudit, HIERARCHY_LABELS, errorToSwedish } from "@/lib/supabase";
-import { hashPassword, changePassword as changePasswordOp } from "@/lib/auth";
+import {
+  changePassword as changePasswordOp,
+  checkBarcodeAvailable,
+  getCredentialStatus,
+  hashPassword,
+} from "@/lib/auth";
 import { getRecentErrors, initErrorCapture } from "@/lib/error-capture";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
@@ -48,6 +53,7 @@ function SettingsPage() {
   const [pinSuccess, setPinSuccess] = useState(false);
   const [pinSaving, setPinSaving] = useState(false);
   const [hasPin, setHasPin] = useState(false);
+  const [hasBarcode, setHasBarcode] = useState(false);
 
   // Barcode ID state
   const [barcodeId, setBarcodeId] = useState("");
@@ -62,14 +68,14 @@ function SettingsPage() {
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from("app_users")
-      .select("quick_pin_hash, barcode_id")
-      .eq("id", user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        setHasPin(!!data?.quick_pin_hash);
-        setBarcodeId(data?.barcode_id ?? "");
+    getCredentialStatus()
+      .then(({ hasPin: pinIsSet, hasBarcode: barcodeIsSet }) => {
+        setHasPin(pinIsSet);
+        setHasBarcode(barcodeIsSet);
+      })
+      .catch((error: unknown) => {
+        console.error("Credential status lookup failed:", error);
+        toast.error("Kunde inte hämta status för PIN-kod och streckkod.");
       });
   }, [user?.id]);
 
@@ -126,22 +132,32 @@ function SettingsPage() {
     if (!trimmed) return;
     setBarcodeSaving(true);
 
-    const { data: existing } = await supabase
-      .from("app_users")
-      .select("id, display_name")
-      .eq("barcode_id", trimmed)
-      .neq("id", user.id)
-      .maybeSingle();
-
-    if (existing) {
-      setBarcodeError(`Streckkoden är redan registrerad på ${existing.display_name}.`);
+    try {
+      if (!(await checkBarcodeAvailable(trimmed, user.id))) {
+        setBarcodeError("Streckkoden är redan registrerad.");
+        setBarcodeSaving(false);
+        return;
+      }
+    } catch (error) {
+      console.error("Barcode availability check failed:", error);
+      setBarcodeError("Streckkoden kunde inte verifieras. Försök igen.");
       setBarcodeSaving(false);
       return;
     }
 
-    await supabase.from("app_users").update({ barcode_id: trimmed }).eq("id", user.id);
+    const { error } = await supabase
+      .from("app_users")
+      .update({ barcode_id: trimmed })
+      .eq("id", user.id);
+    if (error) {
+      console.error("Barcode update failed:", error);
+      setBarcodeError("Kunde inte spara streckkoden.");
+      setBarcodeSaving(false);
+      return;
+    }
     logAudit(user.id, "user.set_barcode", "app_users", user.id, {});
     setBarcodeSaving(false);
+    setHasBarcode(true);
     setBarcodeSuccess(true);
     setTimeout(() => setBarcodeSuccess(false), 2000);
   };
@@ -149,9 +165,18 @@ function SettingsPage() {
   const clearBarcode = async () => {
     if (!user) return;
     if (!window.confirm("Ta bort din streckkod?")) return;
-    await supabase.from("app_users").update({ barcode_id: null }).eq("id", user.id);
+    const { error } = await supabase
+      .from("app_users")
+      .update({ barcode_id: null })
+      .eq("id", user.id);
+    if (error) {
+      console.error("Barcode deletion failed:", error);
+      toast.error("Kunde inte ta bort streckkoden.");
+      return;
+    }
     logAudit(user.id, "user.clear_barcode", "app_users", user.id, {});
     setBarcodeId("");
+    setHasBarcode(false);
   };
 
   const [displayName, setDisplayName] = useState(user?.display_name ?? "");

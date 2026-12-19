@@ -33,10 +33,27 @@ export function GlobalStoreSelector({ inline = false }: GlobalStoreSelectorProps
     setTimeout(() => setLoading(true), 0);
     const query =
       hierarchyLevel === "forening" && user?.forening_id
-        ? supabase.from("stores").select("*").eq("forening_id", user.forening_id).order("name")
+        ? supabase
+            .from("stores")
+            .select(
+              "id, name, city, region, region_id, is_active, sap_site_id, butiks_nr, bolag, distrikt_namn, forening_id, distrikt_id",
+            )
+            .eq("forening_id", user.forening_id)
+            .order("name")
         : hierarchyLevel === "distrikt" && user?.distrikt_id
-          ? supabase.from("stores").select("*").eq("distrikt_id", user.distrikt_id).order("name")
-          : supabase.from("stores").select("*").order("name");
+          ? supabase
+              .from("stores")
+              .select(
+                "id, name, city, region, region_id, is_active, sap_site_id, butiks_nr, bolag, distrikt_namn, forening_id, distrikt_id",
+              )
+              .eq("distrikt_id", user.distrikt_id)
+              .order("name")
+          : supabase
+              .from("stores")
+              .select(
+                "id, name, city, region, region_id, is_active, sap_site_id, butiks_nr, bolag, distrikt_namn, forening_id, distrikt_id",
+              )
+              .order("name");
     query.then(({ data }) => {
       setTimeout(() => {
         setAllStores((data ?? []) as Store[]);

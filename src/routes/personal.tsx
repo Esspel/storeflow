@@ -59,6 +59,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   supabase,
+  APP_USER_SAFE_SELECT,
   HIDEABLE_PAGES,
   type AppUser,
   type Store,
@@ -69,7 +70,7 @@ import {
   logAudit,
   HIERARCHY_LABELS,
 } from "@/lib/supabase";
-import { hashPassword } from "@/lib/auth";
+import { checkBarcodeAvailable, hashPassword } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { GdprExport } from "@/components/gdpr-export";
 import { ApiKeysManager } from "@/components/api-keys-manager";
@@ -282,6 +283,7 @@ function AccountsPage() {
   const [resetPw, setResetPw] = useState("");
   const [editPin, setEditPin] = useState("");
   const [editBarcode, setEditBarcode] = useState("");
+  const [clearEditBarcode, setClearEditBarcode] = useState(false);
   const [editStoreSearch, setEditStoreSearch] = useState("");
   const [newStoreSearch, setNewStoreSearch] = useState("");
 
@@ -414,7 +416,7 @@ function AccountsPage() {
   async function load() {
     const managerStoreIds = currentUserStores.map((s) => s.id);
     const [usersRes, storesRes, userStoresRes] = await Promise.all([
-      supabase.from("app_users").select("*").order("created_at"),
+      supabase.from("app_users").select(APP_USER_SAFE_SELECT).order("created_at"),
       isAdmin || managerStoreIds.length === 0
         ? supabase.from("stores").select("*").order("name")
         : supabase.from("stores").select("*").in("id", managerStoreIds).order("name"),
@@ -442,7 +444,7 @@ function AccountsPage() {
 
   async function fetchUsers() {
     const [usersRes, userStoresRes] = await Promise.all([
-      supabase.from("app_users").select("*").order("created_at"),
+      supabase.from("app_users").select(APP_USER_SAFE_SELECT).order("created_at"),
       supabase.from("user_stores").select("user_id, store_id"),
     ]);
     const rawUsers = (usersRes.data ?? []) as AppUser[];
@@ -508,7 +510,7 @@ function AccountsPage() {
         "", // password intentionally blank — system generates one on import if empty
         u.hierarchy_level ?? "anvandare",
         u.employee_group ?? "",
-        u.barcode_id ?? "",
+        "",
         stores
           .filter((s) => u.assignedStoreIds.includes(s.id))
           .map((s) => s.butiks_nr ?? "")
@@ -715,12 +717,16 @@ function AccountsPage() {
       pinHash = await hashPassword(newUser.pin, true).catch(() => null);
     }
     if (newUser.barcode.trim()) {
-      const { data: existingBarcode } = await supabase
-        .from("app_users")
-        .select("id")
-        .eq("barcode_id", newUser.barcode.trim())
-        .maybeSingle();
-      if (existingBarcode) {
+      let available = false;
+      try {
+        available = await checkBarcodeAvailable(newUser.barcode.trim(), undefined, safeStoreIds);
+      } catch (error) {
+        console.error("Barcode availability check failed:", error);
+        setError("Streckkoden kunde inte verifieras. Försök igen.");
+        setSaving(false);
+        return;
+      }
+      if (!available) {
         setError("Streckkoden är redan registrerad på en annan användare.");
         setSaving(false);
         return;
@@ -805,13 +811,20 @@ function AccountsPage() {
     }
     setSaving(true);
     if (editBarcode.trim()) {
-      const { data: existingBarcode } = await supabase
-        .from("app_users")
-        .select("id")
-        .eq("barcode_id", editBarcode.trim())
-        .neq("id", editUser.id)
-        .maybeSingle();
-      if (existingBarcode) {
+      let available = false;
+      try {
+        available = await checkBarcodeAvailable(
+          editBarcode.trim(),
+          editUser.id,
+          editUser.assignedStoreIds,
+        );
+      } catch (error) {
+        console.error("Barcode availability check failed:", error);
+        setError("Streckkoden kunde inte verifieras. Försök igen.");
+        setSaving(false);
+        return;
+      }
+      if (!available) {
         setError("Streckkoden är redan registrerad på en annan användare.");
         setSaving(false);
         return;
@@ -829,7 +842,7 @@ function AccountsPage() {
       ...(isAdmin ? { hidden_pages: editUser.hidden_pages ?? [] } : {}),
     };
     if (editBarcode.trim()) updates.barcode_id = editBarcode.trim();
-    else if (editBarcode === "") updates.barcode_id = null;
+    else if (clearEditBarcode) updates.barcode_id = null;
     await supabase.from("app_users").update(updates).eq("id", editUser.id);
     await syncUserStores(editUser.id, editUser.assignedStoreIds);
     await syncUserHierarchyFromStores(editUser.id, editUser.assignedStoreIds);
@@ -1626,14 +1639,8 @@ function AccountsPage() {
                                 setEditUser({ ...u });
                                 setResetPw("");
                                 setEditPin("");
-                                setEditBarcode(
-                                  (
-                                    u as AppUser & {
-                                      assignedStoreIds: string[];
-                                      barcode_id?: string;
-                                    }
-                                  ).barcode_id ?? "",
-                                );
+                                setEditBarcode("");
+                                setClearEditBarcode(false);
                                 setError("");
                               }}
                             >
@@ -2825,17 +2832,35 @@ function AccountsPage() {
                   <Label>Streckkods-ID</Label>
                   <div className="flex gap-2">
                     <Input
-                      placeholder="Skanna eller ange"
+                      placeholder="Skanna eller ange ett nytt ID"
                       value={editBarcode}
-                      onChange={(e) => setEditBarcode(e.target.value)}
+                      onChange={(e) => {
+                        setEditBarcode(e.target.value);
+                        setClearEditBarcode(false);
+                      }}
                       autoComplete="off"
                       className="flex-1"
                     />
-                    <BarcodeScanButton onScan={(code) => setEditBarcode(code)} />
+                    <BarcodeScanButton
+                      onScan={(code) => {
+                        setEditBarcode(code);
+                        setClearEditBarcode(false);
+                      }}
+                    />
                   </div>
                   <p className="text-xs text-coop-gray-900">
-                    Lämna tomt för att ta bort streckkod.
+                    Nuvarande ID visas inte. Lämna fältet tomt för att behålla det.
                   </p>
+                  <label className="flex items-center gap-2 text-xs text-coop-gray-900">
+                    <Checkbox
+                      checked={clearEditBarcode}
+                      onCheckedChange={(checked) => {
+                        setClearEditBarcode(checked === true);
+                        if (checked === true) setEditBarcode("");
+                      }}
+                    />
+                    Ta bort befintlig streckkod
+                  </label>
                 </div>
               </div>
               {isAdmin && (
