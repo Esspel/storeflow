@@ -292,6 +292,25 @@ export function resolveSapDeliveryNotesNextUrl(nextLink: string, currentUrl: str
   return nextUrl.toString();
 }
 
+export class SapDeliveryNoteFetchError extends Error {
+  constructor(
+    message: string,
+    readonly requestUrl: string,
+    readonly responseDetails: string,
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "SapDeliveryNoteFetchError";
+  }
+}
+
+function responseDiagnostic(value: string): string {
+  const maxLength = 8000;
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, maxLength)}\n… (svaret avkortat; totalt ${value.length} tecken)`;
+}
+
 export interface SapProductData {
   ProductID: string;
   ProductName: string;
@@ -465,26 +484,39 @@ export async function fetchSapDeliveryNotes(
   params: SapDeliveryNoteParams,
 ): Promise<DeliveryNoteRow[]> {
   const url = buildSapDeliveryNotesUrl({ ...params, receivingStore: storeId });
+  let currentUrl = url;
+  let responseDetails = "";
+  let responseStatus: number | undefined;
 
   try {
     const rawRows: Record<string, unknown>[] = [];
     const visitedUrls = new Set<string>();
-    let currentUrl: string | null = url;
+    let nextLinkFromSap: string | null = null;
 
     while (currentUrl) {
       if (visitedUrls.has(currentUrl)) {
         throw new Error("SAP-pagineringen upprepade samma fortsättningslänk.");
       }
       visitedUrls.add(currentUrl);
+      responseDetails = nextLinkFromSap ? `SAP __next:\n${nextLinkFromSap}` : "";
+      responseStatus = undefined;
 
-      const proxyResponse = await retryFetchViaProxy(currentUrl, "GET", {
-        "x-csrf-token": "fetch",
-        Accept: "application/json",
-        "sap-cancel-on-close": "true",
-        "sap-contextid-accept": "header",
-        "Accept-Language": "sv",
-        "X-Requested-With": "XMLHttpRequest",
-      });
+      let proxyResponse: ProxyResponse;
+      try {
+        proxyResponse = await retryFetchViaProxy(currentUrl, "GET", {
+          "x-csrf-token": "fetch",
+          Accept: "application/json",
+          "sap-cancel-on-close": "true",
+          "sap-contextid-accept": "header",
+          "Accept-Language": "sv",
+          "X-Requested-With": "XMLHttpRequest",
+        });
+      } catch (error) {
+        responseDetails = error instanceof Error ? error.message : String(error);
+        throw error;
+      }
+      responseStatus = proxyResponse.status;
+      responseDetails = proxyResponse.data ?? proxyResponse.error ?? "";
 
       if (!proxyResponse.success) {
         throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
@@ -494,16 +526,21 @@ export async function fetchSapDeliveryNotes(
         throw new Error("No response data from SAP proxy");
       }
 
-      console.log(
-        "[SAP Delivery Note] GET response length:",
-        proxyResponse.data.length,
-        "first 200:",
-        proxyResponse.data.substring(0, 200),
-      );
-
       const page = parseSapDeliveryNotesPage(proxyResponse.data);
+      console.info("[SAP Delivery Note] Page received", {
+        requestUrl: currentUrl,
+        status: proxyResponse.status,
+        rowCount: page.rows.length,
+        nextLink: page.nextLink,
+      });
       rawRows.push(...page.rows);
-      currentUrl = page.nextLink ? resolveSapDeliveryNotesNextUrl(page.nextLink, currentUrl) : null;
+      nextLinkFromSap = page.nextLink;
+      if (page.nextLink) {
+        responseDetails = `SAP __next:\n${page.nextLink}`;
+        currentUrl = resolveSapDeliveryNotesNextUrl(page.nextLink, currentUrl);
+      } else {
+        currentUrl = "";
+      }
     }
 
     // Map SAP ZUI_DELIVERY_NOTESet fields to DeliveryNoteRow format
@@ -586,10 +623,23 @@ export async function fetchSapDeliveryNotes(
 
     return mappedRows;
   } catch (err) {
-    console.error(
-      `[SAP Delivery Note] Fetch failed for store ${storeId}, date ${params.deliveryDate}:`,
-      err,
-    );
-    throw err instanceof Error ? err : new Error(String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    const error =
+      err instanceof SapDeliveryNoteFetchError
+        ? err
+        : new SapDeliveryNoteFetchError(
+            message,
+            currentUrl || url,
+            responseDiagnostic(responseDetails),
+            responseStatus,
+            { cause: err },
+          );
+    console.error("[SAP Delivery Note] Fetch failed", {
+      requestUrl: error.requestUrl,
+      status: error.status,
+      response: error.responseDetails,
+      error: error.message,
+    });
+    throw error;
   }
 }

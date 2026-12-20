@@ -118,6 +118,7 @@ import {
   fetchSapDeliveryNotes,
   fetchViaProxy,
   retryFetchViaProxy,
+  SapDeliveryNoteFetchError,
   type SapDeliveryNoteParams,
 } from "@/lib/sap-proxy";
 import { isSapCooldownExpired } from "@/lib/sap-cooldown";
@@ -754,6 +755,10 @@ function ErstatningsCheckPage() {
     remaining: number;
     visible: boolean;
     isPreparing: boolean;
+    source?: "shelf-life" | "delivery-notes";
+    requestUrl?: string;
+    responseDetails?: string;
+    status?: number;
   } | null>(null);
   const [sapFetchDialogOpen, setSapFetchDialogOpen] = useState(false);
   const [sapImportParamsOpen, setSapImportParamsOpen] = useState(false);
@@ -815,6 +820,7 @@ function ErstatningsCheckPage() {
   }, []);
 
   const supabaseClient = supabase;
+  const isDeliveryNoteFetch = sapFetchStatus?.source === "delivery-notes";
 
   function beginSapFetch() {
     setIsLoading(true);
@@ -828,6 +834,7 @@ function ErstatningsCheckPage() {
       remaining: 0,
       visible: true,
       isPreparing: true,
+      source: "shelf-life",
     });
   }
 
@@ -838,6 +845,7 @@ function ErstatningsCheckPage() {
 
   function failSapFetch(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
+    const deliveryNoteError = error instanceof SapDeliveryNoteFetchError ? error : null;
     clearSapFetchInterval();
     setIsLoading(false);
     setSapFetchDialogOpen(true);
@@ -851,6 +859,10 @@ function ErstatningsCheckPage() {
       remaining: 0,
       visible: true,
       isPreparing: false,
+      source: deliveryNoteError ? "delivery-notes" : (previous?.source ?? "shelf-life"),
+      requestUrl: deliveryNoteError?.requestUrl ?? previous?.requestUrl,
+      responseDetails: deliveryNoteError?.responseDetails ?? previous?.responseDetails,
+      status: deliveryNoteError?.status ?? previous?.status,
     }));
     toast.error(`SAP-hämtningen misslyckades: ${message}`);
   }
@@ -1076,6 +1088,7 @@ function ErstatningsCheckPage() {
       .map((dc) => dc.trim())
       .filter(Boolean);
 
+    setSapFetchDialogOpen(true);
     setSapFetchStatus({
       total: 0,
       fetched: 0,
@@ -1085,6 +1098,7 @@ function ErstatningsCheckPage() {
       remaining: 0,
       visible: true,
       isPreparing: true,
+      source: "delivery-notes",
     });
 
     // Vänta på att Chrome Extension är redo innan vi skickar SAP-begäran
@@ -1138,6 +1152,7 @@ function ErstatningsCheckPage() {
         remaining: 0,
         visible: true,
         isPreparing: false,
+        source: "delivery-notes",
       });
       return;
     }
@@ -1202,6 +1217,7 @@ function ErstatningsCheckPage() {
         remaining: 0,
         visible: true,
         isPreparing: false,
+        source: "delivery-notes",
       });
       return;
     }
@@ -1224,6 +1240,7 @@ function ErstatningsCheckPage() {
       remaining: 0,
       visible: true,
       isPreparing: false,
+      source: "delivery-notes",
     });
   };
 
@@ -5035,32 +5052,78 @@ function ErstatningsCheckPage() {
       {/* SAP Fetch Status Popup */}
       {sapFetchDialogOpen && sapFetchStatus && (
         <Dialog open={sapFetchDialogOpen} onOpenChange={setSapFetchDialogOpen}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent
+            className={
+              isDeliveryNoteFetch ? "max-h-[85vh] overflow-y-auto sm:max-w-2xl" : "sm:max-w-md"
+            }
+          >
             <DialogHeader>
               <DialogTitle>
                 {sapFetchStatus.isPreparing
-                  ? "Förbereder hämtning från SAP"
+                  ? isDeliveryNoteFetch
+                    ? "Hämtar följesedlar från SAP"
+                    : "Förbereder hämtning från SAP"
                   : sapFetchStatus.errorCount > 0
-                    ? "Problem vid SAP-hämtning"
-                    : sapFetchStatus.remaining === 0
-                      ? "Klar"
-                      : "Hämtar artiklar från SAP"}
+                    ? isDeliveryNoteFetch
+                      ? "Fel vid följesedelshämtning"
+                      : "Problem vid SAP-hämtning"
+                    : isDeliveryNoteFetch
+                      ? sapFetchStatus.total === 0
+                        ? "Inga följesedelsrader hittades"
+                        : "Följesedelsrader hämtade"
+                      : sapFetchStatus.remaining === 0
+                        ? "Klar"
+                        : "Hämtar artiklar från SAP"}
               </DialogTitle>
               <DialogDescription>
                 {sapFetchStatus.isPreparing
-                  ? "Läser in artiklar att kontrollera..."
+                  ? isDeliveryNoteFetch
+                    ? "Hämtar leveransrader och kontrollerar redan importerade datum..."
+                    : "Läser in artiklar att kontrollera..."
                   : sapFetchStatus.total === 0 && sapFetchStatus.errorCount > 0
-                    ? "Hämtningen kunde inte startas."
-                    : `${sapFetchStatus.fetched} / ${sapFetchStatus.total} artiklar hämtade`}
+                    ? isDeliveryNoteFetch
+                      ? "Hämtningen av följesedlar misslyckades. Teknisk information visas nedan."
+                      : "Hämtningen kunde inte startas."
+                    : isDeliveryNoteFetch
+                      ? sapFetchStatus.total === 0
+                        ? "Inga rader matchade valt datumintervall och filter."
+                        : `${sapFetchStatus.fetched} / ${sapFetchStatus.total} följesedelsrader hämtade`
+                      : `${sapFetchStatus.fetched} / ${sapFetchStatus.total} artiklar hämtade`}
               </DialogDescription>
             </DialogHeader>
             {sapFetchStatus.errorCount > 0 && (
               <Alert variant="destructive">
                 <AlertDescription>
-                  {sapFetchStatus.errorCount} artikel{sapFetchStatus.errorCount === 1 ? "" : "lar"}{" "}
-                  misslyckades. {sapFetchStatus.errorMessage ?? ""}
+                  {isDeliveryNoteFetch
+                    ? `Följesedelshämtningen misslyckades: ${sapFetchStatus.errorMessage ?? ""}`
+                    : `${sapFetchStatus.errorCount} artikel${
+                        sapFetchStatus.errorCount === 1 ? "" : "lar"
+                      } misslyckades. ${sapFetchStatus.errorMessage ?? ""}`}
                 </AlertDescription>
               </Alert>
+            )}
+            {isDeliveryNoteFetch && sapFetchStatus.errorCount > 0 && (
+              <div className="space-y-3 text-sm">
+                {sapFetchStatus.status !== undefined && (
+                  <p className="text-coop-gray-600">HTTP-status: {sapFetchStatus.status}</p>
+                )}
+                {sapFetchStatus.requestUrl && (
+                  <div>
+                    <div className="mb-1 font-medium">Begärd URL</div>
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-coop-gray-50 p-3 text-xs">
+                      {sapFetchStatus.requestUrl}
+                    </pre>
+                  </div>
+                )}
+                {sapFetchStatus.responseDetails && (
+                  <div>
+                    <div className="mb-1 font-medium">SAP-svar / fortsättningslänk</div>
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-coop-gray-50 p-3 text-xs">
+                      {sapFetchStatus.responseDetails}
+                    </pre>
+                  </div>
+                )}
+              </div>
             )}
             {!sapFetchStatus.isPreparing &&
               sapFetchStatus.total > 0 &&
@@ -5068,7 +5131,11 @@ function ErstatningsCheckPage() {
               sapFetchStatus.errorCount === 0 && (
                 <Alert>
                   <AlertDescription>
-                    Alla {sapFetchStatus.total} artiklar är hämtade.
+                    {isDeliveryNoteFetch
+                      ? sapFetchStatus.fetched === 0
+                        ? `Alla ${sapFetchStatus.total} rader tillhör datum som redan finns i databasen.`
+                        : `${sapFetchStatus.fetched} nya följesedelsrader har hämtats.`
+                      : `Alla ${sapFetchStatus.total} artiklar är hämtade.`}
                   </AlertDescription>
                 </Alert>
               )}
@@ -5076,7 +5143,11 @@ function ErstatningsCheckPage() {
               {sapFetchStatus.isPreparing || sapFetchStatus.remaining > 0 ? (
                 <div className="flex items-center gap-2">
                   <Loader2 className="h-5 w-5 animate-spin text-coop-blue-500" />
-                  <span className="text-sm text-coop-gray-700">Hämtar från SAP...</span>
+                  <span className="text-sm text-coop-gray-700">
+                    {isDeliveryNoteFetch
+                      ? "Hämtar följesedelsrader från SAP..."
+                      : "Hämtar från SAP..."}
+                  </span>
                 </div>
               ) : sapFetchStatus.errorCount > 0 ? (
                 <div className="flex items-center gap-2">
@@ -5089,30 +5160,36 @@ function ErstatningsCheckPage() {
                   <span className="text-sm text-emerald-600">Färdig</span>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div className="bg-coop-gray-50 rounded-lg p-3 text-center">
-                  <div className="font-semibold text-coop-blue-600">
-                    {sapFetchStatus.withShelfLife}
+              {!isDeliveryNoteFetch && (
+                <>
+                  <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-coop-gray-50 rounded-lg p-3 text-center">
+                      <div className="font-semibold text-coop-blue-600">
+                        {sapFetchStatus.withShelfLife}
+                      </div>
+                      <div className="text-coop-gray-600">Med hållbarhetsdata</div>
+                    </div>
+                    <div className="bg-coop-gray-50 rounded-lg p-3 text-center">
+                      <div className="font-semibold text-orange-600">
+                        {sapFetchStatus.withoutShelfLife}
+                      </div>
+                      <div className="text-coop-gray-600">SAKNAS I SAP</div>
+                    </div>
                   </div>
-                  <div className="text-coop-gray-600">Med hållbarhetsdata</div>
-                </div>
-                <div className="bg-coop-gray-50 rounded-lg p-3 text-center">
-                  <div className="font-semibold text-orange-600">
-                    {sapFetchStatus.withoutShelfLife}
+                  {sapFetchStatus.errorCount > 0 && (
+                    <div className="bg-red-50 rounded-lg p-3 text-center">
+                      <div className="font-semibold text-red-600">{sapFetchStatus.errorCount}</div>
+                      <div className="text-coop-gray-600">Misslyckade</div>
+                    </div>
+                  )}
+                  <div className="bg-coop-gray-50 rounded-lg p-3 text-center text-sm">
+                    <div className="font-semibold text-coop-gray-700">
+                      {sapFetchStatus.remaining}
+                    </div>
+                    <div className="text-coop-gray-600">Återstår</div>
                   </div>
-                  <div className="text-coop-gray-600">SAKNAS I SAP</div>
-                </div>
-              </div>
-              {sapFetchStatus.errorCount > 0 && (
-                <div className="bg-red-50 rounded-lg p-3 text-center">
-                  <div className="font-semibold text-red-600">{sapFetchStatus.errorCount}</div>
-                  <div className="text-coop-gray-600">Misslyckade</div>
-                </div>
+                </>
               )}
-              <div className="bg-coop-gray-50 rounded-lg p-3 text-center text-sm">
-                <div className="font-semibold text-coop-gray-700">{sapFetchStatus.remaining}</div>
-                <div className="text-coop-gray-600">Återstår</div>
-              </div>
             </div>
             <DialogFooter>
               <Button

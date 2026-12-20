@@ -5,9 +5,11 @@ import {
   parseSapDateOnly,
   parseSapDeliveryNotesPage,
   resolveSapDeliveryNotesNextUrl,
+  SapDeliveryNoteFetchError,
 } from "../sap-proxy";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -136,6 +138,63 @@ describe("SAP delivery-note response handling", () => {
     expect(rows[0].leveransdag).toBe("2026-06-01");
     expect(rows[0].bastForeDatum).toBe("2026-06-01");
     expect(requestedUrls).toHaveLength(2);
+    expect(new URL(requestedUrls[1]).searchParams.get("$skiptoken")).toBe("page-2");
+  });
+
+  it("includes the failed continuation URL and SAP error response in fetch errors", async () => {
+    const errorResponse = JSON.stringify({
+      error: {
+        message: { value: "Resource not found at URI segment 'Set'" },
+      },
+    });
+    const pageResponses = [
+      JSON.stringify({
+        d: {
+          results: [{ article: "123" }],
+          __next: "?$skiptoken=page-2",
+        },
+      }),
+      errorResponse,
+    ];
+    const requestedUrls: string[] = [];
+    const runtime = {
+      sendMessage: (
+        _extensionId: string,
+        message: unknown,
+        callback?: (response: unknown) => void,
+      ) => {
+        requestedUrls.push((message as { url: string }).url);
+        callback?.({
+          success: true,
+          status: requestedUrls.length === 2 ? 404 : 200,
+          data: pageResponses.shift(),
+        });
+      },
+    };
+    vi.stubGlobal("window", { chrome: { runtime } });
+    vi.stubGlobal("chrome", { runtime });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const error = await fetchSapDeliveryNotes("1452", {
+      receivingStore: "1452",
+      deliveryDate: "2026-06-01",
+      deliveryDatet: "2026-06-04",
+    }).then(
+      () => null,
+      (fetchError: unknown) => fetchError,
+    );
+
+    expect(error).toBeInstanceOf(SapDeliveryNoteFetchError);
+    if (!(error instanceof SapDeliveryNoteFetchError)) {
+      throw new Error("Expected a SAP delivery-note fetch error");
+    }
+
+    expect(error.message).toBe("Resource not found at URI segment 'Set'");
+    expect(error).toMatchObject({
+      requestUrl: requestedUrls[1],
+      responseDetails: errorResponse,
+      status: 404,
+    });
     expect(new URL(requestedUrls[1]).searchParams.get("$skiptoken")).toBe("page-2");
   });
 });
