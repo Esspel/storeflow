@@ -1119,7 +1119,13 @@ function ErstatningsCheckPage() {
       }, datum ${deliveryDateFrom}–${deliveryDateTo}...`,
     );
 
-    const rows = await fetchSapDeliveryNotes(storeId, params);
+    let rows: DeliveryNoteRow[];
+    try {
+      rows = await fetchSapDeliveryNotes(storeId, params);
+    } catch (error) {
+      failSapFetch(error);
+      return;
+    }
 
     if (rows.length === 0) {
       toast.info("Inga leveransrader hittades från SAP för det angivna datumet");
@@ -1139,14 +1145,47 @@ function ErstatningsCheckPage() {
     // Filtrera bort leveransdatum som redan finns i databasen (butiksspecifikt).
     // Leveransdatum som redan har importerats ska inte hämtas på nytt.
     const dateSet = new Set(rows.map((r) => r.leveransdag).filter((d): d is string => d != null));
-    let alreadyDelivered: Set<string> = new Set();
+    const alreadyDelivered = new Set<string>();
     if (dateSet.size > 0) {
-      const existing = await supabaseClient
-        .from("store_product_deliveries")
-        .select("arrival_date")
-        .eq("store_id", activeStore!.id)
-        .in("arrival_date", Array.from(dateSet));
-      alreadyDelivered = new Set((existing.data ?? []).map((d: any) => d.arrival_date));
+      const sortedDates = Array.from(dateSet).sort();
+      const startDate = `${sortedDates[0]}T00:00:00.000Z`;
+      const endDate = new Date(`${sortedDates[sortedDates.length - 1]}T00:00:00.000Z`);
+      endDate.setUTCDate(endDate.getUTCDate() + 1);
+      let lastId: string | null = null;
+      const pageSize = 500;
+
+      while (true) {
+        let query = supabaseClient
+          .from("store_product_deliveries")
+          .select("id, arrival_date")
+          .eq("store_id", activeStore!.id)
+          .gte("arrival_date", startDate)
+          .lt("arrival_date", endDate.toISOString())
+          .order("id", { ascending: true })
+          .range(0, pageSize - 1);
+        if (lastId) query = query.gt("id", lastId);
+
+        const { data, error } = await query;
+        if (error) {
+          failSapFetch(error);
+          return;
+        }
+
+        for (const delivery of data ?? []) {
+          const timestamp = new Date(delivery.arrival_date).getTime();
+          if (!Number.isNaN(timestamp)) {
+            alreadyDelivered.add(new Date(timestamp).toISOString().slice(0, 10));
+          }
+        }
+
+        if (!data || data.length < pageSize) break;
+        const nextId = String(data[data.length - 1].id);
+        if (!isValidUuid(nextId) || nextId === lastId) {
+          failSapFetch(new Error("Pagineringen av befintliga leveransdatum gick inte vidare."));
+          return;
+        }
+        lastId = nextId;
+      }
     }
     const newRows = rows.filter((r) => !r.leveransdag || !alreadyDelivered.has(r.leveransdag));
 

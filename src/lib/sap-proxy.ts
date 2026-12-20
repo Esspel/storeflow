@@ -223,12 +223,73 @@ export function fetchViaProxy(
  */
 export function parseSapDate(dateValue: string | null | undefined): string | null {
   if (!dateValue) return null;
-  const match = dateValue.match(/Date\((\d+)\)/);
+  const match = dateValue.match(/Date\((-?\d+)(?:[+-]\d{4})?\)/);
   if (match) {
-    return new Date(parseInt(match[1], 10)).toISOString();
+    const timestamp = Number(match[1]);
+    if (!Number.isFinite(timestamp)) return null;
+    const parsedDate = new Date(timestamp);
+    return Number.isNaN(parsedDate.getTime()) ? null : parsedDate.toISOString();
   }
   const parsed = new Date(dateValue);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export function parseSapDateOnly(dateValue: string | null | undefined): string | null {
+  return parseSapDate(dateValue)?.slice(0, 10) ?? null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function parseSapDeliveryNotesPage(responseText: string): {
+  rows: Record<string, unknown>[];
+  nextLink: string | null;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(responseText);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Kunde inte tolka SAP-svaret som JSON: ${message}`, { cause: error });
+  }
+
+  const root = isRecord(parsed) ? parsed : null;
+  const payload = root && isRecord(root.d) ? root.d : root;
+  const rawRows = Array.isArray(parsed)
+    ? parsed
+    : (payload?.results ?? payload?.value ?? root?.results);
+
+  if (!Array.isArray(rawRows) || !rawRows.every(isRecord)) {
+    const sapMessage =
+      root && isRecord(root.error) && isRecord(root.error.message)
+        ? root.error.message.value
+        : null;
+    throw new Error(
+      typeof sapMessage === "string"
+        ? sapMessage
+        : "SAP-svaret saknar en giltig lista med följesedelsrader.",
+    );
+  }
+
+  const rawNextLink = payload?.__next ?? payload?.["@odata.nextLink"] ?? root?.["@odata.nextLink"];
+  if (rawNextLink !== undefined && typeof rawNextLink !== "string") {
+    throw new Error("SAP-svaret innehåller en ogiltig fortsättningslänk.");
+  }
+
+  return {
+    rows: rawRows,
+    nextLink: typeof rawNextLink === "string" && rawNextLink ? rawNextLink : null,
+  };
+}
+
+export function resolveSapDeliveryNotesNextUrl(nextLink: string, currentUrl: string): string {
+  const nextUrl = new URL(nextLink, currentUrl);
+  const servicePath = "/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/";
+  if (nextUrl.origin !== SAP_BASE_URL || !nextUrl.pathname.startsWith(servicePath)) {
+    throw new Error("SAP-svaret innehåller en fortsättningslänk utanför följesedelstjänsten.");
+  }
+  return nextUrl.toString();
 }
 
 export interface SapProductData {
@@ -406,94 +467,76 @@ export async function fetchSapDeliveryNotes(
   const url = buildSapDeliveryNotesUrl({ ...params, receivingStore: storeId });
 
   try {
-    // Simple GET request with CSRF token (SAP OData v2 requires this)
-    const proxyResponse = await retryFetchViaProxy(url, "GET", {
-      "x-csrf-token": "fetch",
-      Accept: "application/json",
-      "sap-cancel-on-close": "true",
-      "sap-contextid-accept": "header",
-      "Accept-Language": "sv",
-      "X-Requested-With": "XMLHttpRequest",
-    });
+    const rawRows: Record<string, unknown>[] = [];
+    const visitedUrls = new Set<string>();
+    let currentUrl: string | null = url;
 
-    if (!proxyResponse.success) {
-      throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
-    }
+    while (currentUrl) {
+      if (visitedUrls.has(currentUrl)) {
+        throw new Error("SAP-pagineringen upprepade samma fortsättningslänk.");
+      }
+      visitedUrls.add(currentUrl);
 
-    if (!proxyResponse.data) {
-      throw new Error("No response data from SAP proxy");
-    }
+      const proxyResponse = await retryFetchViaProxy(currentUrl, "GET", {
+        "x-csrf-token": "fetch",
+        Accept: "application/json",
+        "sap-cancel-on-close": "true",
+        "sap-contextid-accept": "header",
+        "Accept-Language": "sv",
+        "X-Requested-With": "XMLHttpRequest",
+      });
 
-    const responseText = proxyResponse.data || "";
-    console.log(
-      "[SAP Delivery Note] GET response length:",
-      responseText.length,
-      "first 200:",
-      responseText.substring(0, 200),
-    );
+      if (!proxyResponse.success) {
+        throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
+      }
 
-    // Parse SAP OData JSON response
-    let parsed: any;
-    try {
-      parsed = JSON.parse(responseText);
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(String(e));
-      console.error(
-        "[SAP Delivery Note] JSON parse error:",
-        err.message,
-        "response:",
-        responseText.substring(0, 200),
+      if (typeof proxyResponse.data !== "string") {
+        throw new Error("No response data from SAP proxy");
+      }
+
+      console.log(
+        "[SAP Delivery Note] GET response length:",
+        proxyResponse.data.length,
+        "first 200:",
+        proxyResponse.data.substring(0, 200),
       );
-      return [];
-    }
 
-    let results: any[];
-
-    if (parsed.d && parsed.d.results) {
-      parsed = parsed.d.results;
-    } else if (parsed.results) {
-      parsed = parsed.results;
-    } else if (!Array.isArray(parsed)) {
-      console.warn("[SAP Delivery Note] No results found in parsed JSON");
-      return [];
-    }
-
-    if (!Array.isArray(parsed)) {
-      console.warn("[SAP Delivery Note] results is not array, type:", typeof parsed);
-      return [];
+      const page = parseSapDeliveryNotesPage(proxyResponse.data);
+      rawRows.push(...page.rows);
+      currentUrl = page.nextLink ? resolveSapDeliveryNotesNextUrl(page.nextLink, currentUrl) : null;
     }
 
     // Map SAP ZUI_DELIVERY_NOTESet fields to DeliveryNoteRow format
-    const mappedRows: DeliveryNoteRow[] = parsed.map((row: any) => ({
+    const mappedRows: DeliveryNoteRow[] = rawRows.map((row) => ({
       // Leveransdag (YYYY-MM-DD) - maps from deliveryDate
-      leveransdag: row.deliveryDate ? String(row.deliveryDate).slice(0, 10) : null,
+      leveransdag: row.deliveryDate != null ? parseSapDateOnly(String(row.deliveryDate)) : null,
 
       // Pallnummer (null tillåts) - maps from palletNo
-      pallnummer: row.palletNo || "",
+      pallnummer: String(row.palletNo ?? ""),
 
       // SAP Produkt-ID (heltal) - maps from article
-      sapProduktId: row.article ? String(row.article) : "",
+      sapProduktId: row.article != null ? String(row.article) : "",
 
       // BNR (heltal, null tillåts) - maps from bnr
-      bnr: row.bnr ? String(row.bnr) : "",
+      bnr: row.bnr != null ? String(row.bnr) : "",
 
       // Produkt (trimmas, trailing whitespace) - maps from articleDescription
-      produkt: row.articleDescription || "Okänd produkt",
+      produkt: String(row.articleDescription || "Okänd produkt"),
 
       // Varumärke (null tillåts) - maps from vendor (may be empty)
-      varumärke: row.vendor || null,
+      varumärke: String(row.vendor || ""),
 
       // Innehåll - maps from descriptiveSize1 (e.g. "258 ST")
-      innehåll: row.descriptiveSize1 || "",
+      innehåll: String(row.descriptiveSize1 || ""),
 
       // Beställningskvantitet - maps from orderQuantity
       beställningskvantitet: row.orderQuantity ? String(row.orderQuantity) : "",
 
       // Beställningsenhet - maps from orderUnit (e.g. "K01", "ST", "MIX")
-      beställningsenhet: row.orderUnit || "",
+      beställningsenhet: String(row.orderUnit || ""),
 
       // Enhetsomvandling - maps from SalesUnitsDeliveryUnit
-      enhetsomvandling: row.SalesUnitsDeliveryUnit || "1",
+      enhetsomvandling: String(row.SalesUnitsDeliveryUnit || "1"),
 
       // Levererad kvantitet - maps from deliveryQuantity
       levereradKvantitet: row.deliveryQuantity ? String(row.deliveryQuantity) : "",
@@ -502,10 +545,11 @@ export async function fetchSapDeliveryNotes(
       sannViktKg: row.true_weight ? String(row.true_weight) : "",
 
       // Bäst-före-datum (YYYY-MM-DD, null tillåts) - maps from bestBeforeDate
-      bastForeDatum: row.bestBeforeDate ? String(row.bestBeforeDate).slice(0, 10) : null,
+      bastForeDatum:
+        row.bestBeforeDate != null ? parseSapDateOnly(String(row.bestBeforeDate)) : null,
 
       // Leveransstatus - maps from deliveryStatus (e.g. "Levererad", "Se pallstatus")
-      leveransstatus: row.deliveryStatus || "Levererad",
+      leveransstatus: String(row.deliveryStatus || "Levererad"),
 
       // Pris per Leveransenhet (SEK) (decimaltal) - maps from orderPricePerUnit
       prisPerLeveransenhet:
@@ -518,7 +562,7 @@ export async function fetchSapDeliveryNotes(
         row.totalPrice !== undefined && row.totalPrice !== null ? String(row.totalPrice) : "",
 
       // Kategori - maps from salesCategory (may be empty)
-      kategori: row.salesCategory || "",
+      kategori: String(row.salesCategory || ""),
 
       // Förväntad kvantitet (heltal) - maps from ExpectedQuantity
       förväntadKvantitet:
@@ -527,7 +571,7 @@ export async function fetchSapDeliveryNotes(
           : "",
 
       // Orderrad (heltal) - maps from orderLine? Not directly available, use orderrad if present
-      orderrad: row.lineItemOfOrderNo || "",
+      orderrad: String(row.lineItemOfOrderNo || ""),
 
       // Ordernummer (heltal, null tillåts) - maps from orderNumber
       ordernummer:
@@ -546,6 +590,6 @@ export async function fetchSapDeliveryNotes(
       `[SAP Delivery Note] Fetch failed for store ${storeId}, date ${params.deliveryDate}:`,
       err,
     );
-    return [];
+    throw err instanceof Error ? err : new Error(String(err));
   }
 }

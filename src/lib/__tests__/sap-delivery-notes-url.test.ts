@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { buildSapDeliveryNotesUrl } from "../sap-proxy";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  buildSapDeliveryNotesUrl,
+  fetchSapDeliveryNotes,
+  parseSapDateOnly,
+  parseSapDeliveryNotesPage,
+  resolveSapDeliveryNotesNextUrl,
+} from "../sap-proxy";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("buildSapDeliveryNotesUrl", () => {
   it("uses only the declared parameter keys and filters multiple DCs on Set", () => {
@@ -46,5 +56,86 @@ describe("buildSapDeliveryNotesUrl", () => {
         "palletNo eq 'PALLET-1'",
       ].join(" and "),
     );
+  });
+});
+
+describe("SAP delivery-note response handling", () => {
+  it("parses SAP date values as date-only strings", () => {
+    const sapDate = `/Date(${new Date("2026-06-01T00:00:00.000Z").getTime()})/`;
+    expect(parseSapDateOnly(sapDate)).toBe("2026-06-01");
+    expect(parseSapDateOnly("not a date")).toBeNull();
+  });
+
+  it("extracts OData continuation links and rejects links outside the SAP service", () => {
+    const page = parseSapDeliveryNotesPage(
+      JSON.stringify({
+        d: {
+          results: [{ article: "123" }],
+          __next: "?$skiptoken=next-page",
+        },
+      }),
+    );
+
+    expect(page.rows).toEqual([{ article: "123" }]);
+    expect(page.nextLink).toBe("?$skiptoken=next-page");
+    expect(() =>
+      resolveSapDeliveryNotesNextUrl(
+        "https://example.com/steal",
+        "https://s4r.sap.coop.se/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/Set",
+      ),
+    ).toThrow("utanför följesedelstjänsten");
+  });
+
+  it("follows continuation links beyond SAP's first 100 rows", async () => {
+    const sapDate = `/Date(${new Date("2026-06-01T00:00:00.000Z").getTime()})/`;
+    const pageResponses = [
+      JSON.stringify({
+        d: {
+          results: Array.from({ length: 100 }, (_, index) => ({
+            article: String(index),
+            deliveryDate: sapDate,
+            bestBeforeDate: sapDate,
+          })),
+          __next: "?$format=json&sap-client=100&$skiptoken=page-2",
+        },
+      }),
+      JSON.stringify({
+        d: {
+          results: [
+            { article: "100", deliveryDate: sapDate, bestBeforeDate: sapDate },
+            { article: "101", deliveryDate: sapDate, bestBeforeDate: sapDate },
+          ],
+        },
+      }),
+    ];
+    const requestedUrls: string[] = [];
+    const runtime = {
+      sendMessage: (
+        _extensionId: string,
+        message: unknown,
+        callback?: (response: unknown) => void,
+      ) => {
+        requestedUrls.push((message as { url: string }).url);
+        callback?.({
+          success: true,
+          status: 200,
+          data: pageResponses.shift(),
+        });
+      },
+    };
+    vi.stubGlobal("window", { chrome: { runtime } });
+    vi.stubGlobal("chrome", { runtime });
+
+    const rows = await fetchSapDeliveryNotes("1452", {
+      receivingStore: "1452",
+      deliveryDate: "2026-06-01",
+      deliveryDatet: "2026-06-04",
+    });
+
+    expect(rows).toHaveLength(102);
+    expect(rows[0].leveransdag).toBe("2026-06-01");
+    expect(rows[0].bastForeDatum).toBe("2026-06-01");
+    expect(requestedUrls).toHaveLength(2);
+    expect(new URL(requestedUrls[1]).searchParams.get("$skiptoken")).toBe("page-2");
   });
 });
