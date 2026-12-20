@@ -286,6 +286,38 @@ export async function retryFetchViaProxy(
 }
 
 /**
+ * Hämta CSRF-token från SAP via initial GET-förfrågan.
+ * SAP OData v2 kräver att man först skickar en GET-meddelande med
+ * x-csrf-token: fetch-huvudet, och SAP svarar då med en x-csrf-token
+ * header som ska användas i efterföljande POST-begäranden.
+ */
+export async function fetchCsrfToken(
+  entityUrl: string,
+): Promise<string | null> {
+  const proxyResponse = await retryFetchViaProxy(entityUrl, "GET", {
+    "x-csrf-token": "fetch",
+    Accept: "application/json",
+    "x-requested-with": "XMLHttpRequest",
+  });
+
+  if (!proxyResponse.success || !proxyResponse.data) {
+    console.warn("[SAP Proxy] Kunna inte hämta CSRF-token, fortsätter utan");
+    return null;
+  }
+
+  const dataStr = typeof proxyResponse.data === "string" ? proxyResponse.data : "";
+  const match = dataStr.match(/x-csrf-token:\s*([^\s,;]+)/i);
+  if (match && match[1]) {
+    const token = match[1].trim();
+    console.log("[SAP Proxy] CSRF-token hämtat:", token);
+    return token;
+  }
+
+  console.warn("[SAP Proxy] Hittade ingen x-csrf-token i GET-svar");
+  return null;
+}
+
+/**
  * Fetch product data from SAP via the Chrome Extension proxy.
  * Uses 2 second interval to avoid rate limits.
  */
@@ -353,18 +385,26 @@ export async function fetchSapDeliveryNotes(
       }),
       `--${boundary}--`,
     ].join("\r\n");
+    // Hämta en färsk CSRF-token för POST-begäran mot SAP OData v2.
+    const csrfToken = await fetchCsrfToken(url);
+    const postHeaders: Record<string, string> = {
+      "Content-Type": `multipart/mixed;boundary=${boundary}`,
+      Accept: "application/json",
+      "sap-cancel-on-close": "true",
+      "sap-messages": "transientOnly",
+      "sap-contextid-accept": "header",
+      "x-requested-with": "XMLHttpRequest",
+    };
+    if (csrfToken) {
+      postHeaders["x-csrf-token"] = csrfToken;
+    } else {
+      console.warn("[SAP Proxy] Ingen CSRF-token tillgänglig, använder tom token");
+    }
+
     const proxyResponse = await retryFetchViaProxy(
       url,
       "POST",
-      {
-        "Content-Type": `multipart/mixed;boundary=${boundary}`,
-        Accept: "application/json",
-        "sap-cancel-on-close": "true",
-        "sap-messages": "transientOnly",
-        "sap-contextid-accept": "header",
-        "x-csrf-token": "3D3xEQDPLeKjrT5YVUA_-A==",
-        "x-requested-with": "XMLHttpRequest",
-      },
+      postHeaders,
       3,
       500,
       batchBody,
