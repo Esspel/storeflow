@@ -383,7 +383,11 @@ export async function fetchSapDeliveryNotes(
     // Find the start of the JSON results (after the boundary headers)
     const jsonStart = responseText.indexOf("{");
     if (jsonStart === -1) {
-      throw new Error("No JSON payload found in SAP delivery note response");
+      // Provide debugging context for the missing JSON
+      const snippetStart = Math.max(0, jsonStart - 100);
+      const snippetEnd = Math.min(responseText.length, jsonStart + 100);
+      const responseSnippet = responseText.substring(snippetStart, snippetEnd);
+      throw new Error(`No JSON payload found in SAP delivery note response. Response snippet (${snippetStart}-${snippetEnd}): "${responseSnippet}"`);
     }
 
     const jsonPayload = responseText.substring(jsonStart);
