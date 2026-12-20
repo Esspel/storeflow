@@ -5194,6 +5194,19 @@ function ErstatningsCheckPage() {
                 onChange={handleFileUpload}
                 disabled={isLoading}
               />
+              {sapExtensionChecked && sapExtensionInstalled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3 h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium"
+                  onClick={() => void handleFetchSapDeliveryNotes().catch(() => {})}
+                  disabled={isLoading}
+                  title="Hämta följesedlar från SAP för de senaste 4 dagarna"
+                >
+                  Hämta från SAP
+                </Button>
+              )}
             </div>
 
             {importDates.length > 0 && (
