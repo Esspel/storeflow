@@ -118,6 +118,7 @@ import {
   fetchSapDeliveryNotes,
   fetchViaProxy,
   retryFetchViaProxy,
+  type SapDeliveryNoteParams,
 } from "@/lib/sap-proxy";
 import { isSapCooldownExpired } from "@/lib/sap-cooldown";
 import { toast } from "sonner";
@@ -755,6 +756,10 @@ function ErstatningsCheckPage() {
     isPreparing: boolean;
   } | null>(null);
   const [sapFetchDialogOpen, setSapFetchDialogOpen] = useState(false);
+  const [sapImportParamsOpen, setSapImportParamsOpen] = useState(false);
+  const [sapImportDc, setSapImportDc] = useState<string>("ESKILSTUNA");
+  const [sapImportDateFrom, setSapImportDateFrom] = useState<string>("");
+  const [sapImportDateTo, setSapImportDateTo] = useState<string>("");
   const sapFetchIntervalRef = useRef<(() => void) | null>(null);
   // Filter state for shelf life data (#6)
   const [shelfLifeStatusFilter, setShelfLifeStatusFilter] = useState<string[]>([]);
@@ -1036,7 +1041,7 @@ function ErstatningsCheckPage() {
   };
 
   // Fetch delivery notes from SAP via Chrome Extension proxy
-  const handleFetchSapDeliveryNotes = async () => {
+  const handleFetchSapDeliveryNotes = async (supplyingDC: string) => {
     if (!activeStore) {
       toast.error("Ingen aktiv butik vald");
       return;
@@ -1079,9 +1084,22 @@ function ErstatningsCheckPage() {
     }
 
     const storeId = String(activeStore!.sap_site_id ?? "");
-    toast.info(`Hämtar följesedel från SAP för butik ${storeId}, datum ${deliveryDate}...`);
 
-    const rows = await fetchSapDeliveryNotes(storeId, deliveryDate, deliveryDateFrom);
+    const params: SapDeliveryNoteParams = {
+      receivingStore: storeId,
+      deliveryDate: deliveryDateFrom ?? deliveryDate,
+      deliveryDatet: deliveryDate,
+    };
+
+    if (supplyingDC) {
+      params.supplyingDC = supplyingDC;
+    }
+
+    toast.info(
+      `Hämtar följesedel från SAP för butik ${storeId}, DC ${supplyingDC}, datum ${deliveryDate}...`,
+    );
+
+    const rows = await fetchSapDeliveryNotes(storeId, params);
 
     if (rows.length === 0) {
       toast.info("Inga leveransrader hittades från SAP för det angivna datumet");
@@ -5195,17 +5213,30 @@ function ErstatningsCheckPage() {
                 disabled={isLoading}
               />
               {sapExtensionChecked && sapExtensionInstalled && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-3 h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium"
-                  onClick={() => void handleFetchSapDeliveryNotes().catch(() => {})}
-                  disabled={isLoading}
-                  title="Hämta följesedlar från SAP för de senaste 4 dagarna"
-                >
-                  Hämta från SAP
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium"
+                    onClick={() => setSapImportParamsOpen(true)}
+                    disabled={isLoading}
+                    title="Ändra SAP-hämningsparametrar"
+                  >
+                    <Settings size={14} className="mr-1" /> Parametrar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium ml-2"
+                    onClick={() => void handleFetchSapDeliveryNotes(sapImportDc).catch(() => {})}
+                    disabled={isLoading || sapImportParamsOpen}
+                    title="Hämta följesedlar från SAP"
+                  >
+                    Hämta från SAP
+                  </Button>
+                </>
               )}
             </div>
 
@@ -5369,6 +5400,66 @@ function ErstatningsCheckPage() {
         </Card>
       )}
 
+      {/* Popup med SAP-hämningsparametrar (DC, start-/slutdatum).
+          Endast valda parametrar skickas vidare till fetchSapDeliveryNotes. */}
+      <Dialog open={sapImportParamsOpen} onOpenChange={setSapImportParamsOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Hämna följesedlar från SAP</DialogTitle>
+            <DialogDescription>
+              Välj DC och datum. Endast valda parametrar skickas vidare till SAP.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="sap-import-dc">Distribution center (DC)</Label>
+              <Input
+                id="sap-import-dc"
+                value={sapImportDc}
+                onChange={(e) => setSapImportDc(e.target.value)}
+                placeholder="ESKILSTUNA"
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-from">Startdatum</Label>
+              <Input
+                id="sap-import-from"
+                type="date"
+                value={sapImportDateFrom}
+                onChange={(e) => setSapImportDateFrom(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-to">Slutdatum</Label>
+              <Input
+                id="sap-import-to"
+                type="date"
+                value={sapImportDateTo}
+                onChange={(e) => setSapImportDateTo(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSapImportParamsOpen(false)}
+            >
+              Avbryt
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setSapImportParamsOpen(false);
+                // Hämta med valda parametrar (DC krävs, datum valda vid behov)
+                void handleFetchSapDeliveryNotes(sapImportDc).catch(() => {});
+              }}
+            >
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {/* Step 2: Manage shelf life */}
       {step === "shelf-life" && (
         <Card>

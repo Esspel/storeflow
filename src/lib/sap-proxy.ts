@@ -324,29 +324,60 @@ export async function retryFetchViaProxy(
 }
 
 /**
+ * Valda SAP-parametrar för hämtning av följesedlar. Endast de fält som är
+ * ifyllda skickas med i URL:en till SAP; tomma parametrar utelämnas helt.
+ */
+export interface SapDeliveryNoteParams {
+  receivingStore: string;
+  deliveryDate: string;      // Startdatum (YYYY-MM-DD)
+  deliveryDatet: string;     // Slutdatum (YYYY-MM-DD)
+  supplyingDC?: string;      // t.ex. "ESKILSTUNA" eller "ENKÖPING"
+  orderNumber?: string;
+  lineItemOfOrderNo?: string;
+  deliveryNumber?: string;
+  deliveryLineitemNo?: string;
+  palletNo?: string;
+}
+
+/**
  * Fetch delivery notes (följesedlar) från SAP via Chrome Extension-proxyn.
  *
  * Använder entitetsvägen via service-roten ZUI_DELIVERY_NOTE_U_02 med
- * ZC_DELIVERY_NOTE(...)/Set inuti. Skickar datumfönstret som
- * nyckelpredikater i URL-sökvägen istället för $filter/$select,
+ * ZC_DELIVERY_NOTE(...)/Set inuti. Datumfönstret och eventuella valda
+ * filter skickas som nyckelpredikater i URL-sökvägen istället för $filter/$select,
  * vilket undviker problem med JSON change sets i $batch.
  *
  * @param storeId - Store identifier (t.ex. "15225" mappar till butik 1452)
- * @param deliveryDate - Leveransdatum i YYYY-MM-DD format
- * @param deliveryDateFrom Valfritt andra datum för intervallbegäranden
+ * @param params - SAP-parametrar, endast ifyllda fält tas med i URL:en
  * @returns Array med leveransrader i DeliveryNoteRow-format, eller tom array vid fel
  */
 export async function fetchSapDeliveryNotes(
   storeId: string,
-  deliveryDate: string,
-  deliveryDateFrom: string,
+  params: SapDeliveryNoteParams,
 ): Promise<DeliveryNoteRow[]> {
   // Samma entitetsväg som den verkliga SAP Fiori-appen: service-roten
   // ZUI_DELIVERY_NOTE_U_02 med entiteten ZC_DELIVERY_NOTE(...)/Set inuti.
   // $filter/$select skickas inte — datumfönstret går som nyckelpredikater i URL-sökvägen.
-  const fromDate = deliveryDateFrom ? deliveryDateFrom : deliveryDate;
-  const toDate = deliveryDate;
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/ZC_DELIVERY_NOTE(p_receivingStore='${storeId}',p_deliveryDate=datetime'${fromDate}T00:00:00',p_deliveryDatet=datetime'${toDate}T23:59:59')/Set?$format=json&sap-client=100`;
+  const fromDate = params.deliveryDate;
+  const toDate = params.deliveryDatet;
+
+  const predicates: string[] = [
+    `p_receivingStore='${storeId}'`,
+    `p_deliveryDate=datetime'${fromDate}T00:00:00'`,
+    `p_deliveryDatet=datetime'${toDate}T23:59:59'`,
+  ];
+
+  // Endast valda (ifyllda) parametrar tas med i URL:en
+  if (params.supplyingDC) predicates.push(`p_supplyingDC='${params.supplyingDC}'`);
+  if (params.orderNumber) predicates.push(`orderNumber='${params.orderNumber}'`);
+  if (params.lineItemOfOrderNo)
+    predicates.push(`lineItemOfOrderNo='${params.lineItemOfOrderNo}'`);
+  if (params.deliveryNumber) predicates.push(`DeliveryNumber='${params.deliveryNumber}'`);
+  if (params.deliveryLineitemNo)
+    predicates.push(`deliveryLineitemNo='${params.deliveryLineitemNo}'`);
+  if (params.palletNo) predicates.push(`palletNo='${params.palletNo}'`);
+
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/ZC_DELIVERY_NOTE(${predicates.join(",")})/Set?$format=json&sap-client=100`;
 
   try {
     // Simple GET request with CSRF token (SAP OData v2 requires this)
@@ -486,7 +517,7 @@ export async function fetchSapDeliveryNotes(
     return mappedRows;
   } catch (err) {
     console.error(
-      `[SAP Delivery Note] Fetch failed for store ${storeId}, date ${deliveryDate}:`,
+      `[SAP Delivery Note] Fetch failed for store ${storeId}, date ${params.deliveryDate}:`,
       err,
     );
     return [];
