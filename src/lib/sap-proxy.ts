@@ -29,6 +29,7 @@ export interface ProxyResponse {
   success: boolean;
   status?: number;
   data?: string;
+  headers?: Record<string, string>;
   error?: string;
   unauthorized?: boolean;
 }
@@ -45,6 +46,7 @@ interface SapProxyResponse {
   success: boolean;
   status?: string | number;
   data?: string;
+  headers?: Record<string, string>;
   error?: string;
 }
 
@@ -140,6 +142,7 @@ export function fetchViaProxy(
             success: true,
             status,
             data: resp.data,
+            headers: resp.headers,
             unauthorized: status === 401,
           });
         } else {
@@ -300,19 +303,20 @@ export async function fetchCsrfToken(
     "x-requested-with": "XMLHttpRequest",
   });
 
-  if (!proxyResponse.success || !proxyResponse.data) {
+  if (!proxyResponse.success) {
     console.warn("[SAP Proxy] Kunna inte hämta CSRF-token, fortsätter utan");
     return null;
   }
 
-  const dataStr = typeof proxyResponse.data === "string" ? proxyResponse.data : "";
-  const match = dataStr.match(/x-csrf-token:\s*([^\s,;]+)/i);
-  if (match && match[1]) {
-    const token = match[1].trim();
-    console.log("[SAP Proxy] CSRF-token hämtat:", token);
-    return token;
+  const headers = proxyResponse.headers || {};
+  const match = headers['x-csrf-token'] || headers['X-CSRF-TOKEN'] || headers['X-Csrf-Token'] || headers['x-csrf-token'];
+  if (match) {
+    const token = match.trim();
+    if (token) {
+      console.log("[SAP Proxy] CSRF-token hämtat:", token);
+      return token;
+    }
   }
-
   console.warn("[SAP Proxy] Hittade ingen x-csrf-token i GET-svar");
   return null;
 }
