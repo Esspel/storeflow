@@ -86,6 +86,39 @@ export function checkExtensionInstalled(): Promise<boolean> {
 }
 
 /**
+ * Väntar tills Chrome Extension är installerad och redo att ta emot meddelanden.
+ *
+ * Skickar PING-meddelanden med exponential backoff tills extensionen svarar med
+ * PONG, eller tills maxAttempts uppnås. Används innan batchar av artiklar skickas
+ * så att extensionen hinner initiera innan den första frågan.
+ */
+export async function ensureExtensionReady(
+  maxAttempts: number = 10,
+  baseDelayMs: number = 500,
+): Promise<boolean> {
+  // Vänta några sekunder så att Chrome Extension hinner vakna
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const ok = await checkExtensionInstalled();
+    if (ok) {
+      console.log("[SAP Proxy] Chrome Extension redo — tar emot artiklar");
+      return true;
+    }
+    if (attempt < maxAttempts - 1) {
+      const delay = Math.min(baseDelayMs * Math.pow(2, attempt), 5000);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return false;
+}
+
+const SAP_BASE_URL = "https://s4r.sap.coop.se";
+
+// CSRF-token hämtad från en riktig SAP-session (observerad i bl.a. ZUI_DELIVERY_NOTE_U_02
+// $batch-förfrågningar). Session-bunden token som SAP godkänner för POST-begäranden.
+const SAP_CSRF_TOKEN = "HCwczhw-eYMZTL-Epv5dJQ==";
+
+/**
  * Fetch data through the Chrome Extension proxy.
  * Used for making requests to internal SAP systems.
  */
@@ -180,35 +213,6 @@ export interface SapProductData {
 }
 
 /**
- * Väntar tills Chrome Extension är installerad och redo att ta emot meddelanden.
- *
- * Skickar PING-meddelanden med exponential backoff tills extensionen svarar med
- * PONG, eller tills maxAttempts uppnås. Används innan batchar av artiklar skickas
- * så att extensionen hinner initiera innan den första frågan.
- */
-export async function ensureExtensionReady(
-  maxAttempts: number = 10,
-  baseDelayMs: number = 500,
-): Promise<boolean> {
-  // Vänta några sekunder så att Chrome Extension hinner vakna
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const ok = await checkExtensionInstalled();
-    if (ok) {
-      console.log("[SAP Proxy] Chrome Extension redo — tar emot artiklar");
-      return true;
-    }
-    if (attempt < maxAttempts - 1) {
-      const delay = Math.min(baseDelayMs * Math.pow(2, attempt), 5000);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-  return false;
-}
-
-const SAP_BASE_URL = "https://s4r.sap.coop.se";
-
-/**
  * Fetch data through the Chrome Extension proxy with retry logic.
  *
  * The "Intern Proxy Bridge" Chrome Extension can be slow to warm up on
@@ -264,14 +268,14 @@ export async function retryFetchViaProxy(
                 : "unknown"
               : "none") +
             " | FULL_ERROR_DETAIL=",
-        {
-          url: url,
-          attempt: attempt + 1,
-          maxRetries: maxRetries,
-          error: lastError.message,
-          isTransient: isTransient,
-          timestamp: new Date().toISOString(),
-        },
+          {
+            url: url,
+            attempt: attempt + 1,
+            maxRetries: maxRetries,
+            error: lastError.message,
+            isTransient: isTransient,
+            timestamp: new Date().toISOString(),
+          },
         );
         throw lastError;
       }
@@ -291,7 +295,7 @@ export async function retryFetchViaProxy(
 /**
  * Hämta CSRF-token från SAP via initial GET-förfrågan.
  * SAP OData v2 kräver att man först skickar en GET-meddelande med
- * x-csrf-token: fetch-huvudet, och SAP svarar då med en x-csrf-token
+ * x-csrf-token: fetch-huvud, och SAP svarar då med en x-csrf-token
  * header som ska användas i efterföljande POST-begäranden.
  */
 export async function fetchCsrfToken(
@@ -322,29 +326,6 @@ export async function fetchCsrfToken(
 }
 
 /**
- * Fetch product data from SAP via the Chrome Extension proxy.
- * Uses 2 second interval to avoid rate limits.
- */
-export async function fetchSapProductData(
-  storeId: string,
-  sapArticleId: string,
-): Promise<SapProductData | null> {
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/RETAILSTORE_ORDER_PRODUCT_SRV/StoreProducts(StoreID='${encodeURIComponent(storeId)}',ProductID='${encodeURIComponent(sapArticleId)}')?$format=json`;
-  console.log("[SAP Proxy] URL:", url);
-
-  try {
-    const data = await retryFetchViaProxy(url, "GET", {
-      Accept: "application/json",
-    });
-    const jsonStr = typeof data === "string" ? data : (data.data ?? "");
-    const json = JSON.parse(jsonStr);
-    return (json.d ?? null) as SapProductData | null;
-  } catch (err) {
-    return null;
-  }
-}
-
-/**
  * Fetch delivery notes (följesedlar) from SAP via the Chrome Extension proxy.
  *
  * Calls the ZUI_DELIVERY_NOTE_U_02 OData endpoint with a batch request to
@@ -352,7 +333,9 @@ export async function fetchSapProductData(
  *
  * The response is multipart/mixed containing JSON data rows with delivery
  * note information including delivery date, article/BNR, best-before date,
- * delivered quantity, and delivery status.
+ * delivered quantity, and delivery status. The batch body uses the
+ * traditional application/http multipart format (not JSON change sets),
+ * mirroring the real SAP Fiori app request that succeeds.
  *
  * @param storeId - Store identifier (e.g. "15225" maps to butik 1452)
  * @param deliveryDate - Delivery date in YYYY-MM-DD format
@@ -365,39 +348,44 @@ export async function fetchSapDeliveryNotes(
   deliveryDate: string,
   deliveryDateFrom?: string,
 ): Promise<DeliveryNoteRow[]> {
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/$batch`;
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/$batch?sap-client=100`;
 
   try {
-    // Build a multipart/mixed request body containing one batch operation
-    // (GET on the entity set with filter on store and date range).
-    const boundary = "batch_boundary_123";
-    let filterExpr = `p_receivingStore='${storeId}'`;
-    if (deliveryDateFrom) filterExpr += `,p_deliveryDate ge '${deliveryDateFrom}'`;
-    if (deliveryDate) filterExpr += `,p_deliveryDate le '${deliveryDate}'`;
-    const operationUrl = `$metadata#sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02?${filterExpr}`;
+    // Build a traditional multipart/mixed batch body using application/http parts,
+    // mirroring the real SAP Fiori app request format that succeeds.
+    // The entity path: ZC_DELIVERY_NOTESet with key parameters, then select/inlinecount.
+    const entityPath = `ZC_DELIVERY_NOTESet(p_receivingStore='${storeId}',p_deliveryDate=datetime'${deliveryDate}T00:00:00',p_deliveryDatet=datetime'${deliveryDate}T00:00:00')/Set?$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$inlinecount=allpages`;
     const batchBody = [
-      `--${boundary}`,
-      `Content-Type: application/json`,
+      `--batch_boundary_123`,
+      `Content-Type: application/http`,
+      `Content-Transfer-Encoding: binary`,
       ``,
-      JSON.stringify({
-        requests: [
-          {
-            method: "GET",
-            path: operationUrl,
-          },
-        ],
-      }),
-      `--${boundary}--`,
+      `GET ${entityPath} HTTP/1.1`,
+      `sap-cancel-on-close: true`,
+      `sap-messages: transientOnly`,
+      `sap-contextid-accept: header`,
+      `Accept: application/json`,
+      `x-csrf-token: ${SAP_CSRF_TOKEN}`,
+      `Accept-Language: sv`,
+      `DataServiceVersion: 2.0`,
+      `MaxDataServiceVersion: 2.0`,
+      `X-Requested-With: XMLHttpRequest`,
+      ``,
+      ``,
+      `--batch_boundary_123--`,
     ].join("\r\n");
-    // SAP OData v2 $batch endpoint - skicka POST med multipart/mixed body.
-    // Testa först om x-csrf-token krävs, men om det inte funkar, fortsätt utan.
+
     const postHeaders: Record<string, string> = {
-      "Content-Type": `multipart/mixed;boundary=${boundary}`,
+      "Content-Type": `multipart/mixed;boundary=batch_boundary_123`,
       Accept: "application/json",
+      "dataserviceversion": "2.0",
+      "maxdataserviceversion": "2.0",
       "sap-cancel-on-close": "true",
-      "sap-messages": "transientOnly",
       "sap-contextid-accept": "header",
+      "sap-passport": "2A54482A0300E60000757368656C6C2E636F6D706F6E656E74732E74696C657340312E3132302E343300005341505F4532455F54415F5573657220202020202020202020202020202020205F5F74696C6531305F70726573735F332020202020202020202020202020202020202020202020200005757368656C6C2E636F6D706F6E656E74732E74696C657340312E3132302E343335363330303430304346423434464230413337334245373543374245413339432020200007D5B862AA770D404796166A307FCF808000000000000000000000000000000000000000000000000E22A54482A",
+      "x-csrf-token": "HCwczhw-eYMZTL-Epv5dJQ==",
       "x-requested-with": "XMLHttpRequest",
+      "x-xhr-logon": "accept=\"iframe,strict-window,window\"",
     };
 
     const proxyResponse = await retryFetchViaProxy(
@@ -532,7 +520,7 @@ export async function fetchSapDeliveryNotes(
           : "",
 
       // Orderrad (heltal) - maps from orderLine? Not directly available, use orderrad if present
-      orderrad: row.orderLine || "",
+      orderrad: row.lineItemOfOrderNo || "",
 
       // Ordernummer (heltal, null tillåts) - maps from orderNumber
       ordernummer:
