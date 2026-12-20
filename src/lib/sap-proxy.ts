@@ -349,8 +349,12 @@ export async function fetchSapDeliveryNotes(
   if (deliveryDateFrom) filterExpr += `,p_deliveryDate ge '${deliveryDateFrom}'`;
   if (deliveryDate) filterExpr += `,p_deliveryDate le '${deliveryDate}'`;
 
-  // Enkelt GET-förfråga med filter (stöds av OData v2), undviker batch-problemen.
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02?$filter=${encodeURIComponent(filterExpr)}&$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$inlinecount=allpages&$format=json&sap-client=100`;
+  // Använd samma entitetsväg som den verkliga SAP Fiori-appen använder:
+  // ZC_DELIVERY_NOTESet(p_receivingStore='...',p_deliveryDate=datetime'...',p_deliveryDatet=datetime'...')/Set
+  // Med supplyingDC-filter för att matcha den faktiska appbeteendet.
+  // $select måste inkludera de fält vi behöver; $format=json ger atoms feed,
+  // men vi lägger till sap-client för klient 100.
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZC_DELIVERY_NOTESet?$filter=${encodeURIComponent(filterExpr)}&$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$format=json&sap-client=100`;
 
   try {
     // Simple GET request with CSRF token (SAP OData v2 requires this)
