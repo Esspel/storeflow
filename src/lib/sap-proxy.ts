@@ -336,8 +336,8 @@ export async function fetchSapDeliveryNotes(
     // (GET on the entity set with filter on store and date range).
     const boundary = "batch_boundary_123";
     let filterExpr = `p_receivingStore='${storeId}'`;
-    if (deliveryDate) filterExpr += `,p_deliveryDate ge '${deliveryDate}'`;
-    if (deliveryDateFrom) filterExpr += `,p_deliveryDate le '${deliveryDateFrom}'`;
+    if (deliveryDateFrom) filterExpr += `,p_deliveryDate ge '${deliveryDateFrom}'`;
+    if (deliveryDate) filterExpr += `,p_deliveryDate le '${deliveryDate}'`;
     const operationUrl = `$metadata#sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02?${filterExpr}`;
     const batchBody = [
       `--${boundary}`,
@@ -353,16 +353,22 @@ export async function fetchSapDeliveryNotes(
       }),
       `--${boundary}--`,
     ].join("\r\n");
-    const proxyResponse = await retryFetchViaProxy(url, "POST", {
-      "Content-Type": `multipart/mixed;boundary=${boundary}`,
-      Accept: "application/json",
-      "sap-cancel-on-close": "true",
-      "sap-messages": "transientOnly",
-      "sap-contextid-accept": "header",
-      "x-csrf-token": "3D3xEQDPLeKjrT5YVUA_-A==",
-      "x-requested-with": "XMLHttpRequest",
-      body: batchBody,
-    });
+    const proxyResponse = await retryFetchViaProxy(
+      url,
+      "POST",
+      {
+        "Content-Type": `multipart/mixed;boundary=${boundary}`,
+        Accept: "application/json",
+        "sap-cancel-on-close": "true",
+        "sap-messages": "transientOnly",
+        "sap-contextid-accept": "header",
+        "x-csrf-token": "3D3xEQDPLeKjrT5YVUA_-A==",
+        "x-requested-with": "XMLHttpRequest",
+      },
+      3,
+      500,
+      batchBody,
+    );
 
     if (!proxyResponse.success) {
       throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
