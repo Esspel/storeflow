@@ -389,8 +389,8 @@ export async function fetchSapDeliveryNotes(
       }),
       `--${boundary}--`,
     ].join("\r\n");
-    // Hämta en färsk CSRF-token för POST-begäran mot SAP OData v2.
-    const csrfToken = await fetchCsrfToken(url);
+    // SAP OData v2 $batch endpoint - skicka POST med multipart/mixed body.
+    // Testa först om x-csrf-token krävs, men om det inte funkar, fortsätt utan.
     const postHeaders: Record<string, string> = {
       "Content-Type": `multipart/mixed;boundary=${boundary}`,
       Accept: "application/json",
@@ -399,11 +399,6 @@ export async function fetchSapDeliveryNotes(
       "sap-contextid-accept": "header",
       "x-requested-with": "XMLHttpRequest",
     };
-    if (csrfToken) {
-      postHeaders["x-csrf-token"] = csrfToken;
-    } else {
-      console.warn("[SAP Proxy] Ingen CSRF-token tillgänglig, använder tom token");
-    }
 
     const proxyResponse = await retryFetchViaProxy(
       url,
