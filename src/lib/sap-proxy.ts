@@ -342,19 +342,13 @@ export async function fetchSapDeliveryNotes(
   deliveryDate: string,
   deliveryDateFrom?: string,
 ): Promise<DeliveryNoteRow[]> {
-  // Bygg filter-uttryck för p_deliveryDate baserat på datumfönstret.
-  // Om leveransDateFrom anges är fönstret deliveryDateFrom .. deliveryDate,
-  // annars är fönstret idag-3 dagar till idag.
-  let filterExpr = `p_receivingStore='${storeId}'`;
-  if (deliveryDateFrom) filterExpr += `,p_deliveryDate ge '${deliveryDateFrom}'`;
-  if (deliveryDate) filterExpr += `,p_deliveryDate le '${deliveryDate}'`;
-
   // Använd samma entitetsväg som den verkliga SAP Fiori-appen använder:
   // ZC_DELIVERY_NOTESet(p_receivingStore='...',p_deliveryDate=datetime'...',p_deliveryDatet=datetime'...')/Set
-  // Med supplyingDC-filter för att matcha den faktiska appbeteendet.
-  // $select måste inkludera de fält vi behöver; $format=json ger atoms feed,
-  // men vi lägger till sap-client för klient 100.
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZC_DELIVERY_NOTESet?$filter=${encodeURIComponent(filterExpr)}&$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$format=json&sap-client=100`;
+  // $filter/$select stöds inte av denna endpoint, så vi skickar datumfönstret
+  // som nyckelpredikater i URL-sökvägen istället.
+  const fromDate = deliveryDateFrom ? deliveryDateFrom : deliveryDate;
+  const toDate = deliveryDate;
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZC_DELIVERY_NOTESet(p_receivingStore='${storeId}',p_deliveryDate=datetime'${fromDate}T00:00:00',p_deliveryDatet=datetime'${toDate}T23:59:59')/Set?$format=json&sap-client=100`;
 
   try {
     // Simple GET request with CSRF token (SAP OData v2 requires this)
