@@ -324,31 +324,29 @@ export async function retryFetchViaProxy(
 }
 
 /**
- * Fetch delivery notes (följesedlar) from SAP via the Chrome Extension proxy.
+ * Fetch delivery notes (följesedlar) från SAP via Chrome Extension-proxyn.
  *
- * Calls the ZUI_DELIVERY_NOTE_U_02 OData endpoint with a simple GET request
- * with $filter and $select parameters to retrieve delivery note rows for a given
- * store and delivery date. Uses the traditional OData v2 approach instead of
- * JSON change sets in $batch, which have proven problematic with the proxy.
+ * Använder entitetsvägen via service-roten ZUI_DELIVERY_NOTE_U_02 med
+ * ZC_DELIVERY_NOTE(...)/Set inuti. Skickar datumfönstret som
+ * nyckelpredikater i URL-sökvägen istället för $filter/$select,
+ * vilket undviker problem med JSON change sets i $batch.
  *
- * @param storeId - Store identifier (e.g. "15225" maps to butik 1452)
- * @param deliveryDate - Delivery date in YYYY-MM-DD format
- * @param deliveryDateFrom Optional second date for range requests
- * @returns Array of delivery note rows mapped to the DeliveryNoteRow format,
- *          or empty array on failure
+ * @param storeId - Store identifier (t.ex. "15225" mappar till butik 1452)
+ * @param deliveryDate - Leveransdatum i YYYY-MM-DD format
+ * @param deliveryDateFrom Valfritt andra datum för intervallbegäranden
+ * @returns Array med leveransrader i DeliveryNoteRow-format, eller tom array vid fel
  */
 export async function fetchSapDeliveryNotes(
   storeId: string,
   deliveryDate: string,
-  deliveryDateFrom?: string,
+  deliveryDateFrom: string,
 ): Promise<DeliveryNoteRow[]> {
-  // Använd samma entitetsväg som den verkliga SAP Fiori-appen använder:
-  // ZC_DELIVERY_NOTESet(p_receivingStore='...',p_deliveryDate=datetime'...',p_deliveryDatet=datetime'...')/Set
-  // $filter/$select stöds inte av denna endpoint, så vi skickar datumfönstret
-  // som nyckelpredikater i URL-sökvägen istället.
+  // Samma entitetsväg som den verkliga SAP Fiori-appen: service-roten
+  // ZUI_DELIVERY_NOTE_U_02 med entiteten ZC_DELIVERY_NOTE(...)/Set inuti.
+  // $filter/$select skickas inte — datumfönstret går som nyckelpredikater i URL-sökvägen.
   const fromDate = deliveryDateFrom ? deliveryDateFrom : deliveryDate;
   const toDate = deliveryDate;
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZC_DELIVERY_NOTESet(p_receivingStore='${storeId}',p_deliveryDate=datetime'${fromDate}T00:00:00',p_deliveryDatet=datetime'${toDate}T23:59:59')/Set?$format=json&sap-client=100`;
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/ZC_DELIVERY_NOTE(p_receivingStore='${storeId}',p_deliveryDate=datetime'${fromDate}T00:00:00',p_deliveryDatet=datetime'${toDate}T23:59:59')/Set?$format=json&sap-client=100`;
 
   try {
     // Simple GET request with CSRF token (SAP OData v2 requires this)
