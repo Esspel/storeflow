@@ -88,6 +88,18 @@ describe("SAP delivery-note response handling", () => {
     ).toThrow("utanför följesedelstjänsten");
   });
 
+  it("resolves service-relative continuation links from the service root", () => {
+    const entityPath =
+      "ZC_DELIVERY_NOTE(p_receivingStore='1452',p_deliveryDate=datetime'2026-06-01T00:00:00',p_deliveryDatet=datetime'2026-06-04T00:00:00')";
+    const currentUrl = `https://s4r.sap.coop.se/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/${entityPath}/Set?$format=json`;
+    const nextUrl = resolveSapDeliveryNotesNextUrl(`${entityPath}/Set?$skiptoken=100`, currentUrl);
+    const parsedUrl = new URL(nextUrl);
+
+    expect(parsedUrl.pathname.match(/\/ZC_DELIVERY_NOTE\(/g)).toHaveLength(1);
+    expect(parsedUrl.pathname.endsWith("/Set")).toBe(true);
+    expect(parsedUrl.searchParams.get("$skiptoken")).toBe("100");
+  });
+
   it("follows continuation links beyond SAP's first 100 rows", async () => {
     const sapDate = `/Date(${new Date("2026-06-01T00:00:00.000Z").getTime()})/`;
     const pageResponses = [

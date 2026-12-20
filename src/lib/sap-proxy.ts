@@ -284,8 +284,13 @@ export function parseSapDeliveryNotesPage(responseText: string): {
 }
 
 export function resolveSapDeliveryNotesNextUrl(nextLink: string, currentUrl: string): string {
-  const nextUrl = new URL(nextLink, currentUrl);
   const servicePath = "/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/";
+  const serviceRelative =
+    !nextLink.startsWith("/") &&
+    !nextLink.startsWith("?") &&
+    (nextLink.startsWith("ZC_DELIVERY_NOTE(") || nextLink.startsWith("ZC_DELIVERY_NOTESet"));
+  const baseUrl = serviceRelative ? new URL(servicePath, SAP_BASE_URL).toString() : currentUrl;
+  const nextUrl = new URL(nextLink, baseUrl);
   if (nextUrl.origin !== SAP_BASE_URL || !nextUrl.pathname.startsWith(servicePath)) {
     throw new Error("SAP-svaret innehåller en fortsättningslänk utanför följesedelstjänsten.");
   }
