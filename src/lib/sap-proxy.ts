@@ -324,14 +324,14 @@ export async function retryFetchViaProxy(
 }
 
 /**
- * Valda SAP-parametrar för hämtning av följesedlar. Endast de fält som är
- * ifyllda skickas med i URL:en till SAP; tomma parametrar utelämnas helt.
+ * Valda SAP-parametrar för hämtning av följesedlar. Radfilter som är ifyllda
+ * skickas i $filter; tomma parametrar utelämnas.
  */
 export interface SapDeliveryNoteParams {
   receivingStore: string;
-  deliveryDate: string;      // Startdatum (YYYY-MM-DD)
-  deliveryDatet: string;     // Slutdatum (YYYY-MM-DD)
-  supplyingDC?: string;      // t.ex. "ESKILSTUNA" eller "ENKÖPING"
+  deliveryDate: string; // Startdatum (YYYY-MM-DD)
+  deliveryDatet: string; // Slutdatum (YYYY-MM-DD)
+  supplyingDC?: string | string[]; // t.ex. "ESKILSTUNA" eller "ENKÖPING"
   orderNumber?: string;
   lineItemOfOrderNo?: string;
   deliveryNumber?: string;
@@ -339,13 +339,61 @@ export interface SapDeliveryNoteParams {
   palletNo?: string;
 }
 
+function odataStringLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Build the parameterized OData URL for the delivery-note entity.
+ * The entity path accepts only its three declared parameter keys;
+ * row-level filters belong in $filter on the Set navigation.
+ */
+export function buildSapDeliveryNotesUrl(params: SapDeliveryNoteParams): string {
+  const keyPredicates = [
+    `p_receivingStore=${odataStringLiteral(params.receivingStore)}`,
+    `p_deliveryDate=datetime'${params.deliveryDate}T00:00:00'`,
+    `p_deliveryDatet=datetime'${params.deliveryDatet}T00:00:00'`,
+  ];
+
+  const filters: string[] = [];
+  const supplyingDCs = Array.isArray(params.supplyingDC)
+    ? params.supplyingDC
+    : params.supplyingDC
+      ? [params.supplyingDC]
+      : [];
+  const dcFilters = supplyingDCs
+    .map((dc) => dc.trim())
+    .filter(Boolean)
+    .map((dc) => `supplyingDC eq ${odataStringLiteral(dc)}`);
+  if (dcFilters.length === 1) filters.push(dcFilters[0]);
+  if (dcFilters.length > 1) filters.push(`(${dcFilters.join(" or ")})`);
+
+  const optionalFilters: Array<[keyof SapDeliveryNoteParams, string]> = [
+    ["orderNumber", "orderNumber"],
+    ["lineItemOfOrderNo", "lineItemOfOrderNo"],
+    ["deliveryNumber", "DeliveryNumber"],
+    ["deliveryLineitemNo", "deliveryLineitemNo"],
+    ["palletNo", "palletNo"],
+  ];
+  for (const [paramName, propertyName] of optionalFilters) {
+    const value = params[paramName];
+    if (typeof value === "string" && value.trim()) {
+      filters.push(`${propertyName} eq ${odataStringLiteral(value.trim())}`);
+    }
+  }
+
+  const query = new URLSearchParams({ $format: "json", "sap-client": "100" });
+  if (filters.length > 0) query.set("$filter", filters.join(" and "));
+  const entityPath = `/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/ZC_DELIVERY_NOTE(${keyPredicates.join(",")})/Set`;
+  return `${SAP_BASE_URL}${entityPath}?${query}`;
+}
+
 /**
  * Fetch delivery notes (följesedlar) från SAP via Chrome Extension-proxyn.
  *
  * Använder entitetsvägen via service-roten ZUI_DELIVERY_NOTE_U_02 med
- * ZC_DELIVERY_NOTE(...)/Set inuti. Datumfönstret och eventuella valda
- * filter skickas som nyckelpredikater i URL-sökvägen istället för $filter/$select,
- * vilket undviker problem med JSON change sets i $batch.
+ * ZC_DELIVERY_NOTE(...)/Set inuti. Endast de tre obligatoriska
+ * parametrarna ingår i nyckelpredikatet; radfilter skickas med $filter.
  *
  * @param storeId - Store identifier (t.ex. "15225" mappar till butik 1452)
  * @param params - SAP-parametrar, endast ifyllda fält tas med i URL:en
@@ -355,29 +403,7 @@ export async function fetchSapDeliveryNotes(
   storeId: string,
   params: SapDeliveryNoteParams,
 ): Promise<DeliveryNoteRow[]> {
-  // Samma entitetsväg som den verkliga SAP Fiori-appen: service-roten
-  // ZUI_DELIVERY_NOTE_U_02 med entiteten ZC_DELIVERY_NOTE(...)/Set inuti.
-  // $filter/$select skickas inte — datumfönstret går som nyckelpredikater i URL-sökvägen.
-  const fromDate = params.deliveryDate;
-  const toDate = params.deliveryDatet;
-
-  const predicates: string[] = [
-    `p_receivingStore='${storeId}'`,
-    `p_deliveryDate=datetime'${fromDate}T00:00:00'`,
-    `p_deliveryDatet=datetime'${toDate}T23:59:59'`,
-  ];
-
-  // Endast valda (ifyllda) parametrar tas med i URL:en
-  if (params.supplyingDC) predicates.push(`p_supplyingDC='${params.supplyingDC}'`);
-  if (params.orderNumber) predicates.push(`orderNumber='${params.orderNumber}'`);
-  if (params.lineItemOfOrderNo)
-    predicates.push(`lineItemOfOrderNo='${params.lineItemOfOrderNo}'`);
-  if (params.deliveryNumber) predicates.push(`DeliveryNumber='${params.deliveryNumber}'`);
-  if (params.deliveryLineitemNo)
-    predicates.push(`deliveryLineitemNo='${params.deliveryLineitemNo}'`);
-  if (params.palletNo) predicates.push(`palletNo='${params.palletNo}'`);
-
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/ZC_DELIVERY_NOTE(${predicates.join(",")})/Set?$format=json&sap-client=100`;
+  const url = buildSapDeliveryNotesUrl({ ...params, receivingStore: storeId });
 
   try {
     // Simple GET request with CSRF token (SAP OData v2 requires this)

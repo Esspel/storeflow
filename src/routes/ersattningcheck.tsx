@@ -757,9 +757,19 @@ function ErstatningsCheckPage() {
   } | null>(null);
   const [sapFetchDialogOpen, setSapFetchDialogOpen] = useState(false);
   const [sapImportParamsOpen, setSapImportParamsOpen] = useState(false);
-  const [sapImportDc, setSapImportDc] = useState<string>("ESKILSTUNA");
-  const [sapImportDateFrom, setSapImportDateFrom] = useState<string>("");
-  const [sapImportDateTo, setSapImportDateTo] = useState<string>("");
+  const [sapImportDc, setSapImportDc] = useState<string>("ESKILSTUNA, ENKÖPING");
+  const [sapImportDateFrom, setSapImportDateFrom] = useState<string>(() => {
+    const date = new Date();
+    date.setDate(date.getDate() - 3);
+    return localDateStr(date);
+  });
+  const [sapImportDateTo, setSapImportDateTo] = useState<string>(() => localDateStr(new Date()));
+  const [sapImportOptionalFilters, setSapImportOptionalFilters] = useState<
+    Pick<
+      SapDeliveryNoteParams,
+      "orderNumber" | "lineItemOfOrderNo" | "deliveryNumber" | "deliveryLineitemNo" | "palletNo"
+    >
+  >({});
   const sapFetchIntervalRef = useRef<(() => void) | null>(null);
   // Filter state for shelf life data (#6)
   const [shelfLifeStatusFilter, setShelfLifeStatusFilter] = useState<string[]>([]);
@@ -1041,20 +1051,30 @@ function ErstatningsCheckPage() {
   };
 
   // Fetch delivery notes from SAP via Chrome Extension proxy
-  const handleFetchSapDeliveryNotes = async (supplyingDC: string) => {
+  const handleFetchSapDeliveryNotes = async (
+    supplyingDCInput: string,
+    deliveryDateFrom: string,
+    deliveryDateTo: string,
+    optionalFilters: typeof sapImportOptionalFilters,
+  ) => {
     if (!activeStore) {
       toast.error("Ingen aktiv butik vald");
       return;
     }
 
-    // Default: de senaste 4 dagarna (mellan dag -3 och idag). Om en
-    // leveransdatum redan finns i databasen ignoreras den vid filtrering.
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const deliveryDate = today.toISOString().slice(0, 10);
-    const deliveryDateFrom = new Date(today.getTime() - 3 * 86400000)
-      .toISOString()
-      .slice(0, 10);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDateFrom) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDateTo) ||
+      deliveryDateFrom > deliveryDateTo
+    ) {
+      toast.error("Ange ett giltigt datumintervall (startdatum måste vara före slutdatum)");
+      return;
+    }
+
+    const supplyingDCs = supplyingDCInput
+      .split(",")
+      .map((dc) => dc.trim())
+      .filter(Boolean);
 
     setSapFetchStatus({
       total: 0,
@@ -1087,16 +1107,16 @@ function ErstatningsCheckPage() {
 
     const params: SapDeliveryNoteParams = {
       receivingStore: storeId,
-      deliveryDate: deliveryDateFrom ?? deliveryDate,
-      deliveryDatet: deliveryDate,
+      deliveryDate: deliveryDateFrom,
+      deliveryDatet: deliveryDateTo,
+      supplyingDC: supplyingDCs,
+      ...optionalFilters,
     };
 
-    if (supplyingDC) {
-      params.supplyingDC = supplyingDC;
-    }
-
     toast.info(
-      `Hämtar följesedel från SAP för butik ${storeId}, DC ${supplyingDC}, datum ${deliveryDate}...`,
+      `Hämtar följesedel från SAP för butik ${storeId}, DC ${
+        supplyingDCs.join(", ") || "alla"
+      }, datum ${deliveryDateFrom}–${deliveryDateTo}...`,
     );
 
     const rows = await fetchSapDeliveryNotes(storeId, params);
@@ -5230,7 +5250,14 @@ function ErstatningsCheckPage() {
                     variant="outline"
                     size="sm"
                     className="mt-3 h-9 rounded-xl border-gray-300 px-3.5 text-sm font-medium ml-2"
-                    onClick={() => void handleFetchSapDeliveryNotes(sapImportDc).catch(() => {})}
+                    onClick={() =>
+                      void handleFetchSapDeliveryNotes(
+                        sapImportDc,
+                        sapImportDateFrom,
+                        sapImportDateTo,
+                        sapImportOptionalFilters,
+                      ).catch(() => {})
+                    }
                     disabled={isLoading || sapImportParamsOpen}
                     title="Hämta följesedlar från SAP"
                   >
@@ -5400,24 +5427,32 @@ function ErstatningsCheckPage() {
         </Card>
       )}
 
-      {/* Popup med SAP-hämningsparametrar (DC, start-/slutdatum).
-          Endast valda parametrar skickas vidare till fetchSapDeliveryNotes. */}
+      {/* Popup med SAP-parametrar och radfilter. */}
       <Dialog open={sapImportParamsOpen} onOpenChange={setSapImportParamsOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Hämna följesedlar från SAP</DialogTitle>
+            <DialogTitle>Hämta följesedlar från SAP</DialogTitle>
             <DialogDescription>
-              Välj DC och datum. Endast valda parametrar skickas vidare till SAP.
+              Butiken hämtas från den aktiva butiken. Välj DC och datumintervall; övriga fält är
+              valfria filter.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="max-h-[65vh] space-y-4 overflow-y-auto">
+            <div>
+              <Label htmlFor="sap-import-store">Mottagande butik</Label>
+              <Input
+                id="sap-import-store"
+                value={String(activeStore?.sap_site_id ?? "")}
+                readOnly
+              />
+            </div>
             <div>
               <Label htmlFor="sap-import-dc">Distribution center (DC)</Label>
               <Input
                 id="sap-import-dc"
                 value={sapImportDc}
                 onChange={(e) => setSapImportDc(e.target.value)}
-                placeholder="ESKILSTUNA"
+                placeholder="ESKILSTUNA, ENKÖPING"
               />
             </div>
             <div>
@@ -5438,21 +5473,86 @@ function ErstatningsCheckPage() {
                 onChange={(e) => setSapImportDateTo(e.target.value)}
               />
             </div>
+            <div>
+              <Label htmlFor="sap-import-order-number">Inköpsdokument</Label>
+              <Input
+                id="sap-import-order-number"
+                value={sapImportOptionalFilters.orderNumber ?? ""}
+                onChange={(e) =>
+                  setSapImportOptionalFilters((current) => ({
+                    ...current,
+                    orderNumber: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-order-item">Position</Label>
+              <Input
+                id="sap-import-order-item"
+                value={sapImportOptionalFilters.lineItemOfOrderNo ?? ""}
+                onChange={(e) =>
+                  setSapImportOptionalFilters((current) => ({
+                    ...current,
+                    lineItemOfOrderNo: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-delivery-number">Leveransnummer</Label>
+              <Input
+                id="sap-import-delivery-number"
+                value={sapImportOptionalFilters.deliveryNumber ?? ""}
+                onChange={(e) =>
+                  setSapImportOptionalFilters((current) => ({
+                    ...current,
+                    deliveryNumber: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-delivery-item">Leveransposition</Label>
+              <Input
+                id="sap-import-delivery-item"
+                value={sapImportOptionalFilters.deliveryLineitemNo ?? ""}
+                onChange={(e) =>
+                  setSapImportOptionalFilters((current) => ({
+                    ...current,
+                    deliveryLineitemNo: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="sap-import-pallet">Pallnummer</Label>
+              <Input
+                id="sap-import-pallet"
+                value={sapImportOptionalFilters.palletNo ?? ""}
+                onChange={(e) =>
+                  setSapImportOptionalFilters((current) => ({
+                    ...current,
+                    palletNo: e.target.value,
+                  }))
+                }
+              />
+            </div>
           </div>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setSapImportParamsOpen(false)}
-            >
+            <Button type="button" variant="outline" onClick={() => setSapImportParamsOpen(false)}>
               Avbryt
             </Button>
             <Button
               type="button"
               onClick={() => {
                 setSapImportParamsOpen(false);
-                // Hämta med valda parametrar (DC krävs, datum valda vid behov)
-                void handleFetchSapDeliveryNotes(sapImportDc).catch(() => {});
+                void handleFetchSapDeliveryNotes(
+                  sapImportDc,
+                  sapImportDateFrom,
+                  sapImportDateTo,
+                  sapImportOptionalFilters,
+                ).catch(() => {});
               }}
             >
               OK
