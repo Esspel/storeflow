@@ -114,9 +114,40 @@ export async function ensureExtensionReady(
 
 const SAP_BASE_URL = "https://s4r.sap.coop.se";
 
-// CSRF-token hämtad från en riktig SAP-session (observerad i bl.a. ZUI_DELIVERY_NOTE_U_02
-// $batch-förfrågningar). Session-bunden token som SAP godkänner för POST-begäranden.
-const SAP_CSRF_TOKEN = "HCwczhw-eYMZTL-Epv5dJQ==";
+/**
+ * Hämta CSRF-token från SAP via initial GET-förfrågan.
+ * SAP OData v2 kräver att man först skickar en GET-meddelande med
+ * x-csrf-token: fetch-huvudet, och SAP svarar då med en x-csrf-token
+ * header som ska användas i efterföljande POST-begäranden.
+ */
+export async function fetchCsrfToken(entityUrl: string): Promise<string | null> {
+  const proxyResponse = await retryFetchViaProxy(entityUrl, "GET", {
+    "x-csrf-token": "fetch",
+    Accept: "application/json",
+    "x-requested-with": "XMLHttpRequest",
+  });
+
+  if (!proxyResponse.success) {
+    console.warn("[SAP Proxy] Kunna inte hämta CSRF-token, fortsätter utan");
+    return null;
+  }
+
+  const headers = proxyResponse.headers || {};
+  const match =
+    headers["x-csrf-token"] ||
+    headers["X-CSRF-TOKEN"] ||
+    headers["X-Csrf-Token"] ||
+    headers["x-csrf-token"];
+  if (match) {
+    const token = match.trim();
+    if (token) {
+      console.log("[SAP Proxy] CSRF-token hämtat:", token);
+      return token;
+    }
+  }
+  console.warn("[SAP Proxy] Hittade ingen x-csrf-token i GET-svar");
+  return null;
+}
 
 /**
  * Fetch data through the Chrome Extension proxy.
@@ -293,49 +324,12 @@ export async function retryFetchViaProxy(
 }
 
 /**
- * Hämta CSRF-token från SAP via initial GET-förfrågan.
- * SAP OData v2 kräver att man först skickar en GET-meddelande med
- * x-csrf-token: fetch-huvud, och SAP svarar då med en x-csrf-token
- * header som ska användas i efterföljande POST-begäranden.
- */
-export async function fetchCsrfToken(
-  entityUrl: string,
-): Promise<string | null> {
-  const proxyResponse = await retryFetchViaProxy(entityUrl, "GET", {
-    "x-csrf-token": "fetch",
-    Accept: "application/json",
-    "x-requested-with": "XMLHttpRequest",
-  });
-
-  if (!proxyResponse.success) {
-    console.warn("[SAP Proxy] Kunna inte hämta CSRF-token, fortsätter utan");
-    return null;
-  }
-
-  const headers = proxyResponse.headers || {};
-  const match = headers['x-csrf-token'] || headers['X-CSRF-TOKEN'] || headers['X-Csrf-Token'] || headers['x-csrf-token'];
-  if (match) {
-    const token = match.trim();
-    if (token) {
-      console.log("[SAP Proxy] CSRF-token hämtat:", token);
-      return token;
-    }
-  }
-  console.warn("[SAP Proxy] Hittade ingen x-csrf-token i GET-svar");
-  return null;
-}
-
-/**
  * Fetch delivery notes (följesedlar) from SAP via the Chrome Extension proxy.
  *
- * Calls the ZUI_DELIVERY_NOTE_U_02 OData endpoint with a batch request to
- * retrieve delivery note rows for a given store and delivery date.
- *
- * The response is multipart/mixed containing JSON data rows with delivery
- * note information including delivery date, article/BNR, best-before date,
- * delivered quantity, and delivery status. The batch body uses the
- * traditional application/http multipart format (not JSON change sets),
- * mirroring the real SAP Fiori app request that succeeds.
+ * Calls the ZUI_DELIVERY_NOTE_U_02 OData endpoint with a simple GET request
+ * with $filter and $select parameters to retrieve delivery note rows for a given
+ * store and delivery date. Uses the traditional OData v2 approach instead of
+ * JSON change sets in $batch, which have proven problematic with the proxy.
  *
  * @param storeId - Store identifier (e.g. "15225" maps to butik 1452)
  * @param deliveryDate - Delivery date in YYYY-MM-DD format
@@ -348,54 +342,26 @@ export async function fetchSapDeliveryNotes(
   deliveryDate: string,
   deliveryDateFrom?: string,
 ): Promise<DeliveryNoteRow[]> {
-  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/$batch?sap-client=100`;
+  // Bygg filter-uttryck för p_deliveryDate baserat på datumfönstret.
+  // Om leveransDateFrom anges är fönstret deliveryDateFrom .. deliveryDate,
+  // annars är fönstret idag-3 dagar till idag.
+  let filterExpr = `p_receivingStore='${storeId}'`;
+  if (deliveryDateFrom) filterExpr += `,p_deliveryDate ge '${deliveryDateFrom}'`;
+  if (deliveryDate) filterExpr += `,p_deliveryDate le '${deliveryDate}'`;
+
+  // Enkelt GET-förfråga med filter (stöds av OData v2), undviker batch-problemen.
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02?$filter=${encodeURIComponent(filterExpr)}&$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$inlinecount=allpages&$format=json&sap-client=100`;
 
   try {
-    // Build a traditional multipart/mixed batch body using application/http parts,
-    // mirroring the real SAP Fiori app request format that succeeds.
-    // The entity path: ZC_DELIVERY_NOTESet with key parameters, then select/inlinecount.
-    const entityPath = `ZC_DELIVERY_NOTESet(p_receivingStore='${storeId}',p_deliveryDate=datetime'${deliveryDate}T00:00:00',p_deliveryDatet=datetime'${deliveryDate}T00:00:00')/Set?$select=deliveryDate,palletNo,article,bnr,articleDescription,vendor,descriptiveSize1,orderQuantity,orderUnit,SalesUnitsDeliveryUnit,deliveryQuantity,true_weight,bestBeforeDate,deliveryStatus,orderPricePerUnit,totalPrice,salesCategory,ExpectedQuantity,lineItemOfOrderNo,orderNumber,DeliveryNumber,dsdVendorId,dsdVendorName&$inlinecount=allpages`;
-    const batchBody = [
-      `--batch_boundary_123`,
-      `Content-Type: application/http`,
-      `Content-Transfer-Encoding: binary`,
-      ``,
-      `GET ${entityPath} HTTP/1.1`,
-      `sap-cancel-on-close: true`,
-      `sap-messages: transientOnly`,
-      `sap-contextid-accept: header`,
-      `Accept: application/json`,
-      `x-csrf-token: ${SAP_CSRF_TOKEN}`,
-      `Accept-Language: sv`,
-      `DataServiceVersion: 2.0`,
-      `MaxDataServiceVersion: 2.0`,
-      `X-Requested-With: XMLHttpRequest`,
-      ``,
-      ``,
-      `--batch_boundary_123--`,
-    ].join("\r\n");
-
-    const postHeaders: Record<string, string> = {
-      "Content-Type": `multipart/mixed;boundary=batch_boundary_123`,
+    // Simple GET request with CSRF token (SAP OData v2 requires this)
+    const proxyResponse = await retryFetchViaProxy(url, "GET", {
+      "x-csrf-token": "fetch",
       Accept: "application/json",
-      "dataserviceversion": "2.0",
-      "maxdataserviceversion": "2.0",
       "sap-cancel-on-close": "true",
       "sap-contextid-accept": "header",
-      "sap-passport": "2A54482A0300E60000757368656C6C2E636F6D706F6E656E74732E74696C657340312E3132302E343300005341505F4532455F54415F5573657220202020202020202020202020202020205F5F74696C6531305F70726573735F332020202020202020202020202020202020202020202020200005757368656C6C2E636F6D706F6E656E74732E74696C657340312E3132302E343335363330303430304346423434464230413337334245373543374245413339432020200007D5B862AA770D404796166A307FCF808000000000000000000000000000000000000000000000000E22A54482A",
-      "x-csrf-token": "HCwczhw-eYMZTL-Epv5dJQ==",
-      "x-requested-with": "XMLHttpRequest",
-      "x-xhr-logon": "accept=\"iframe,strict-window,window\"",
-    };
-
-    const proxyResponse = await retryFetchViaProxy(
-      url,
-      "POST",
-      postHeaders,
-      3,
-      500,
-      batchBody,
-    );
+      "Accept-Language": "sv",
+      "X-Requested-With": "XMLHttpRequest",
+    });
 
     if (!proxyResponse.success) {
       throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
@@ -405,55 +371,47 @@ export async function fetchSapDeliveryNotes(
       throw new Error("No response data from SAP proxy");
     }
 
-    const responseText = proxyResponse.data;
+    const responseText = proxyResponse.data || "";
+    console.log(
+      "[SAP Delivery Note] GET response length:",
+      responseText.length,
+      "first 200:",
+      responseText.substring(0, 200),
+    );
 
-    // DEBUG: log full response text
-    console.log("[SAP DEBUG] Full response text (first 500 chars):", responseText.substring(0, 500));
-    console.log("[SAP DEBUG] Response text length:", responseText.length);
-
-    // Find the start of the JSON results (after the boundary headers)
-    const jsonStart = responseText.indexOf("{");
-    if (jsonStart === -1) {
-      // Provide debugging context for the missing JSON
-      const snippetStart = Math.max(0, jsonStart - 100);
-      const snippetEnd = Math.min(responseText.length, jsonStart + 100);
-      const responseSnippet = responseText.substring(snippetStart, snippetEnd);
-      throw new Error(`No JSON payload found in SAP delivery note response. Response snippet (${snippetStart}-${snippetEnd}): "${responseSnippet}"`);
-    }
-
-    const jsonPayload = responseText.substring(jsonStart);
-    const parsed = JSON.parse(jsonPayload);
-
-    // Navigate the OData batch response structure
-    // The batch response may have the structure: { d: { results: [...] } }
-    // or directly: { results: [...] }
-    let results: any[];
-
-    if (parsed.d && parsed.d.results) {
-      results = parsed.d.results;
-    } else if (parsed.results) {
-      results = parsed.results;
-    } else {
+    // Parse SAP OData JSON response
+    let parsed: any;
+    try {
+      parsed = JSON.parse(responseText);
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      console.error(
+        "[SAP Delivery Note] JSON parse error:",
+        err.message,
+        "response:",
+        responseText.substring(0, 200),
+      );
       return [];
     }
 
-    if (!Array.isArray(results)) {
+    let results: any[];
+
+    if (parsed.d && parsed.d.results) {
+      parsed = parsed.d.results;
+    } else if (parsed.results) {
+      parsed = parsed.results;
+    } else if (!Array.isArray(parsed)) {
+      console.warn("[SAP Delivery Note] No results found in parsed JSON");
+      return [];
+    }
+
+    if (!Array.isArray(parsed)) {
+      console.warn("[SAP Delivery Note] results is not array, type:", typeof parsed);
       return [];
     }
 
     // Map SAP ZUI_DELIVERY_NOTESet fields to DeliveryNoteRow format
-    // SAP fields: deliveryDate, palletNo, article, bnr, articleDescription,
-    // vendor, descriptiveSize1, orderQuantity, orderUnit, SalesUnitsDeliveryUnit,
-    // deliveryQuantity, true_weight, bestBeforeDate, deliveryStatus,
-    // orderPricePerUnit, totalPrice, salesCategory, ExpectedQuantity,
-    // orderNumber, DeliveryNumber, sdVendorId, sdVendorName
-    // DeliveryNoteRow fields: leveransdag, pallnummer, sapProduktId, bnr,
-    // produkt, varumärke, innehåll, beställningskvantitet, beställningsenhet,
-    // enhetsomvandling, levereradKvantitet, sannViktKg, bastForeDatum,
-    // leveransstatus, prisPerLeveransenhet, totalpris, kategori,
-    // förväntadKvantitet, orderrad, ordernummer, leveransnummer
-
-    const mappedRows: DeliveryNoteRow[] = results.map((row: any) => ({
+    const mappedRows: DeliveryNoteRow[] = parsed.map((row: any) => ({
       // Leveransdag (YYYY-MM-DD) - maps from deliveryDate
       leveransdag: row.deliveryDate ? String(row.deliveryDate).slice(0, 10) : null,
 
@@ -485,19 +443,13 @@ export async function fetchSapDeliveryNotes(
       enhetsomvandling: row.SalesUnitsDeliveryUnit || "1",
 
       // Levererad kvantitet - maps from deliveryQuantity
-      levereradKvantitet: row.deliveryQuantity
-        ? String(row.deliveryQuantity)
-        : "",
+      levereradKvantitet: row.deliveryQuantity ? String(row.deliveryQuantity) : "",
 
       // Sann vikt(KG) - maps from true_weight
-      sannViktKg: row.true_weight
-        ? String(row.true_weight)
-        : "",
+      sannViktKg: row.true_weight ? String(row.true_weight) : "",
 
       // Bäst-före-datum (YYYY-MM-DD, null tillåts) - maps from bestBeforeDate
-      bastForeDatum: row.bestBeforeDate
-        ? String(row.bestBeforeDate).slice(0, 10)
-        : null,
+      bastForeDatum: row.bestBeforeDate ? String(row.bestBeforeDate).slice(0, 10) : null,
 
       // Leveransstatus - maps from deliveryStatus (e.g. "Levererad", "Se pallstatus")
       leveransstatus: row.deliveryStatus || "Levererad",
@@ -510,9 +462,7 @@ export async function fetchSapDeliveryNotes(
 
       // Totalpris(SEK) (decimaltal) - maps from totalPrice
       totalpris:
-        row.totalPrice !== undefined && row.totalPrice !== null
-          ? String(row.totalPrice)
-          : "",
+        row.totalPrice !== undefined && row.totalPrice !== null ? String(row.totalPrice) : "",
 
       // Kategori - maps from salesCategory (may be empty)
       kategori: row.salesCategory || "",
@@ -528,9 +478,7 @@ export async function fetchSapDeliveryNotes(
 
       // Ordernummer (heltal, null tillåts) - maps from orderNumber
       ordernummer:
-        row.orderNumber !== undefined && row.orderNumber !== null
-          ? String(row.orderNumber)
-          : "",
+        row.orderNumber !== undefined && row.orderNumber !== null ? String(row.orderNumber) : "",
 
       // Leveransnummer (nummer/sträng, null tillåts) - maps from DeliveryNumber
       leveransnummer:
