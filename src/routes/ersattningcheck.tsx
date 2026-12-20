@@ -944,27 +944,15 @@ function ErstatningsCheckPage() {
     const filtered = shelfLifeRecords.filter((record) => {
       if (record.sap_data_missing === true) return false;
       if (!record.arrival_date || !record.expiry_date) return false;
-      // Per-delivery check: exclude if there's ANY reclamation
-      // specifically for this delivery (same store + same sap_article_id + same arrival_date/delivery_number).
-      // Same product delivered again is independent.
-      // Status does NOT matter — any existing reclamation blocks a new one.
-      const hasExistingReclamationForDelivery = storeSpecificReclamations.some(
-        (r) =>
-          r.sap_article_id === record.sap_article_id &&
-          (r.arrival_date === record.arrival_date || r.delivery_number === record.delivery_number),
-      );
-      if (hasExistingReclamationForDelivery) {
+      if (
+        !shouldIncludeInReplacement(
+          record,
+          storeSpecificReclamations,
+          activeStore?.id,
+        )
+      ) {
         return false;
       }
-      const assessment = calculateShelfLifeStatus(
-        record.arrival_date,
-        record.expiry_date,
-        record.shelf_lifetime_days,
-      );
-      if (!assessment || assessment.status !== "Reklamation") {
-        return false;
-      }
-      if (!record.arrival_date) return false;
       const arrivalMs = new Date(record.arrival_date).getTime();
       if (Number.isNaN(arrivalMs)) return false;
       const daysSinceArrival = Math.floor((now - arrivalMs) / (1000 * 60 * 60 * 24));
@@ -979,7 +967,7 @@ function ErstatningsCheckPage() {
       const zoneB = getMappedFlow(categoryMappings, b.category).toLowerCase();
       return zoneA.localeCompare(zoneB);
     });
-  }, [shelfLifeRecords, reclamations, now, categoryMappings]);
+  }, [shelfLifeRecords, reclamations, storeSpecificReclamations, activeStore?.id, now, categoryMappings]);
   const hasImportedDeliveries = deliveryStatistics.length > 0;
 
   // Dashboard records: only articles with actual delivery data that can be assessed
@@ -1412,14 +1400,17 @@ function ErstatningsCheckPage() {
     }
   };
 
-  // Refresh reclamations when opening their management view.
+  // Refresh reclamations when opening the generate or status view.
   useEffect(() => {
-    if (step !== "reclamations" || !activeStore?.id) return;
+    if (!["generate", "reclamations"].includes(step) || !activeStore?.id) return;
     fetchAllRows(supabase, "reclamations", "*", {
       column: "store_id",
       value: activeStore.id,
     })
-      .then((data) => setReclamations(data as Reclamation[]))
+      .then((data) => {
+        setReclamations(data as Reclamation[]);
+        setReclamationStatuses(createReclamationStatusMap(data as Reclamation[]));
+      })
       .catch((error) => console.error("Error loading reclamations:", error));
   }, [step, activeStore?.id]);
 

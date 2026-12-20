@@ -274,4 +274,24 @@ describe("shouldIncludeInReplacement", () => {
     const result = shouldIncludeInReplacement(record, reclamations);
     expect(result).toBe(false);
   });
+
+  it("matchar inte två leveranser som saknar leveransnummer", () => {
+    const record = {
+      ...baseRecord,
+      arrival_date: "2026-09-24",
+      expiry_date: "2026-10-01T00:00:00.000Z",
+      shelf_lifetime_days: 365,
+      delivery_number: null,
+    };
+    const reclamations = [
+      {
+        sap_article_id: "1234567890",
+        status: "Granskas av butikssupporten",
+        arrival_date: "2026-09-23",
+        delivery_number: null,
+      },
+    ];
+    const result = shouldIncludeInReplacement(record, reclamations);
+    expect(result).toBe(true);
+  });
 });
