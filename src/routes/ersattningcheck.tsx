@@ -327,23 +327,9 @@ function parseSapDate(dateValue: string | null | undefined): string | null {
 
 function formatDeliveryDate(dateValue: string | null | undefined): string {
   if (!dateValue) return "Saknar datum";
-  // Leveransen kan komma som ISO-sträng från SAP eller som "Date(xxxx)"-format
-  let date: Date;
-  const match = String(dateValue).match(/Date\((\d+)\)/);
-  if (match) {
-    date = new Date(parseInt(match[1], 10));
-  } else {
-    date = new Date(dateValue);
-  }
-  if (Number.isNaN(date.getTime())) return "Ogiltigt datum";
-  // Visa veckodag + datum: måndag 4 september 2026
-  const options: Intl.DateTimeFormatOptions = {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  };
-  return date.toLocaleDateString("sv-SE", options);
+  const dateOnlyMatch = dateValue.match(/^(\d{4}-\d{2}-\d{2})(?:$|T)/);
+  if (dateOnlyMatch) return dateOnlyMatch[1];
+  return parseSapDate(dateValue)?.slice(0, 10) ?? "Ogiltigt datum";
 }
 
 function getDeliveryDateKey(dateValue: unknown): string | null {
@@ -1046,7 +1032,9 @@ function ErstatningsCheckPage() {
     try {
       const parsed = await parseDeliveryNoteExcel(file);
       setDeliveryNotes(parsed.rows);
-      await handleMatchProducts(parsed.rows);
+      const matchError = await handleMatchProducts(parsed.rows);
+      if (matchError) return;
+
       // Track imported SAP article IDs for undo functionality
       const importedIds = new Set<string>(
         parsed.rows.filter((row) => row.sapProduktId).map((row) => String(row.sapProduktId).trim()),
@@ -1225,12 +1213,31 @@ function ErstatningsCheckPage() {
     setDeliveryNotes(newRows);
     setImportError(null);
     const skipped = rows.length - newRows.length;
+    setSapFetchStatus({
+      total: newRows.length,
+      fetched: 0,
+      withShelfLife: 0,
+      withoutShelfLife: 0,
+      errorCount: 0,
+      remaining: newRows.length,
+      visible: true,
+      isPreparing: true,
+      source: "delivery-notes",
+    });
+
+    const matchError = await handleMatchProducts(newRows);
+    if (matchError) {
+      failSapFetch(
+        new Error(`Hämtade följesedlar från SAP men kunde inte spara dem: ${matchError}`),
+      );
+      return;
+    }
+
     toast.success(
       skipped > 0
-        ? `Hämtade ${newRows.length} leveransrader från SAP (${skipped} datum fanns redan i databasen)`
-        : `Hämtade ${newRows.length} leveransrader från SAP`,
+        ? `Hämtade och sparade ${newRows.length} följesedelsrader (${skipped} rader från befintliga datum hoppades över)`
+        : `Hämtade och sparade ${newRows.length} följesedelsrader`,
     );
-
     setSapFetchStatus({
       total: newRows.length,
       fetched: newRows.length,
@@ -1279,10 +1286,11 @@ function ErstatningsCheckPage() {
   };
 
   // Handle product matching
-  const handleMatchProducts = async (rows = deliveryNotes) => {
+  const handleMatchProducts = async (rows = deliveryNotes): Promise<string | null> => {
     if (!rows || rows.length === 0) {
-      setImportError("Ingen följesedel att matcha. Importera först.");
-      return;
+      const message = "Ingen följesedel att matcha. Importera först.";
+      setImportError(message);
+      return message;
     }
 
     setIsLoading(true);
@@ -1392,9 +1400,13 @@ function ErstatningsCheckPage() {
       setImportSuccess(
         `Matchade ${results.filter((r) => r.product).length} produkter. Skapade ${newProducts.length} nya.`,
       );
+      return null;
     } catch (error) {
       console.error("Match error:", error);
-      setImportError("Kunde inte matcha produkter.");
+      const message =
+        error instanceof Error ? error.message : "Okänt fel vid matchning eller sparning.";
+      setImportError(`Kunde inte matcha eller spara produkter: ${message}`);
+      return message;
     } finally {
       setIsLoading(false);
     }
@@ -5078,7 +5090,9 @@ function ErstatningsCheckPage() {
               <DialogDescription>
                 {sapFetchStatus.isPreparing
                   ? isDeliveryNoteFetch
-                    ? "Hämtar leveransrader och kontrollerar redan importerade datum..."
+                    ? sapFetchStatus.total > 0
+                      ? "Matchar följesedelsrader och sparar dem i databasen..."
+                      : "Hämtar leveransrader och kontrollerar redan importerade datum..."
                     : "Läser in artiklar att kontrollera..."
                   : sapFetchStatus.total === 0 && sapFetchStatus.errorCount > 0
                     ? isDeliveryNoteFetch
@@ -5145,7 +5159,9 @@ function ErstatningsCheckPage() {
                   <Loader2 className="h-5 w-5 animate-spin text-coop-blue-500" />
                   <span className="text-sm text-coop-gray-700">
                     {isDeliveryNoteFetch
-                      ? "Hämtar följesedelsrader från SAP..."
+                      ? sapFetchStatus.total > 0
+                        ? "Sparar följesedelsrader i databasen..."
+                        : "Hämtar följesedelsrader från SAP..."
                       : "Hämtar från SAP..."}
                   </span>
                 </div>
