@@ -1078,7 +1078,7 @@ function ErstatningsCheckPage() {
       console.log("[handleFetchSapDeliveryNotes] Chrome Extension is ready");
     }
 
-    const storeId = String(activeStore!.id ?? activeStore!.sap_site_id ?? "");
+    const storeId = String(activeStore!.sap_site_id ?? "");
     toast.info(`Hämtar följesedel från SAP för butik ${storeId}, datum ${deliveryDate}...`);
 
     const rows = await fetchSapDeliveryNotes(storeId, deliveryDate, deliveryDateFrom);

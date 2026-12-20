@@ -38,6 +38,7 @@ interface SapProxyMessage {
   url?: string;
   method?: string;
   headers?: Record<string, string>;
+  body?: string;
 }
 
 interface SapProxyResponse {
@@ -90,6 +91,7 @@ export function fetchViaProxy(
   url: string,
   method: string = "GET",
   headers: Record<string, string> = {},
+  body?: string,
 ): Promise<ProxyResponse> {
   return new Promise((resolve, reject) => {
     if (!window.chrome || !chrome.runtime) {
@@ -109,6 +111,7 @@ export function fetchViaProxy(
         url: url,
         method: method,
         headers: headers,
+        body,
       } as SapProxyMessage,
       (response: unknown) => {
         clearTimeout(timer);
@@ -219,12 +222,13 @@ export async function retryFetchViaProxy(
   headers: Record<string, string> = {},
   maxRetries: number = 3,
   baseDelayMs: number = 500,
+  body?: string,
 ): Promise<ProxyResponse> {
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await fetchViaProxy(url, method, headers);
+      return await fetchViaProxy(url, method, headers, body);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       const isTransient =
@@ -328,14 +332,36 @@ export async function fetchSapDeliveryNotes(
   const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/$batch`;
 
   try {
+    // Build a multipart/mixed request body containing one batch operation
+    // (GET on the entity set with filter on store and date range).
+    const boundary = "batch_boundary_123";
+    let filterExpr = `p_receivingStore='${storeId}'`;
+    if (deliveryDate) filterExpr += `,p_deliveryDate ge '${deliveryDate}'`;
+    if (deliveryDateFrom) filterExpr += `,p_deliveryDate le '${deliveryDateFrom}'`;
+    const operationUrl = `$metadata#sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02?${filterExpr}`;
+    const batchBody = [
+      `--${boundary}`,
+      `Content-Type: application/json`,
+      ``,
+      JSON.stringify({
+        requests: [
+          {
+            method: "GET",
+            path: operationUrl,
+          },
+        ],
+      }),
+      `--${boundary}--`,
+    ].join("\r\n");
     const proxyResponse = await retryFetchViaProxy(url, "POST", {
-      "Content-Type": "multipart/mixed;boundary=batch_boundary_123",
+      "Content-Type": `multipart/mixed;boundary=${boundary}`,
       Accept: "application/json",
       "sap-cancel-on-close": "true",
       "sap-messages": "transientOnly",
       "sap-contextid-accept": "header",
       "x-csrf-token": "3D3xEQDPLeKjrT5YVUA_-A==",
       "x-requested-with": "XMLHttpRequest",
+      body: batchBody,
     });
 
     if (!proxyResponse.success) {
