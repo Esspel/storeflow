@@ -407,6 +407,10 @@ export async function fetchSapDeliveryNotes(
 
     const responseText = proxyResponse.data;
 
+    // DEBUG: log full response text
+    console.log("[SAP DEBUG] Full response text (first 500 chars):", responseText.substring(0, 500));
+    console.log("[SAP DEBUG] Response text length:", responseText.length);
+
     // Find the start of the JSON results (after the boundary headers)
     const jsonStart = responseText.indexOf("{");
     if (jsonStart === -1) {
