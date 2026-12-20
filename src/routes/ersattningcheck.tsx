@@ -115,6 +115,7 @@ import { exportTextAsCSV, downloadAsZip } from "@/lib/csv";
 import {
   checkExtensionInstalled,
   ensureExtensionReady,
+  fetchSapDeliveryNotes,
   fetchViaProxy,
   retryFetchViaProxy,
 } from "@/lib/sap-proxy";
@@ -1032,6 +1033,121 @@ function ErstatningsCheckPage() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // Fetch delivery notes from SAP via Chrome Extension proxy
+  const handleFetchSapDeliveryNotes = async () => {
+    if (!activeStore) {
+      toast.error("Ingen aktiv butik vald");
+      return;
+    }
+
+    // Default: de senaste 4 dagarna (mellan dag -3 och idag). Om en
+    // leveransdatum redan finns i databasen ignoreras den vid filtrering.
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const deliveryDate = today.toISOString().slice(0, 10);
+    const deliveryDateFrom = new Date(today.getTime() - 3 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+
+    setSapFetchStatus({
+      total: 0,
+      fetched: 0,
+      withShelfLife: 0,
+      withoutShelfLife: 0,
+      errorCount: 0,
+      remaining: 0,
+      visible: true,
+      isPreparing: true,
+    });
+
+    // Vänta på att Chrome Extension är redo innan vi skickar SAP-begäran
+    if (sapExtensionInstalled) {
+      console.log("[handleFetchSapDeliveryNotes] Waiting for Chrome Extension to be ready...");
+      const extensionReady = await ensureExtensionReady(10, 500);
+      if (!extensionReady) {
+        console.error("[handleFetchSapDeliveryNotes] Chrome Extension not ready after retries");
+        failSapFetch(
+          new Error(
+            "Chrome Extension är inte redo. Kontrollera att 'Intern Proxy Bridge' är installerat och aktiverat.",
+          ),
+        );
+        return;
+      }
+      console.log("[handleFetchSapDeliveryNotes] Chrome Extension is ready");
+    }
+
+    const storeId = String(activeStore!.id ?? activeStore!.sap_site_id ?? "");
+    toast.info(`Hämtar följesedel från SAP för butik ${storeId}, datum ${deliveryDate}...`);
+
+    const rows = await fetchSapDeliveryNotes(storeId, deliveryDate, deliveryDateFrom);
+
+    if (rows.length === 0) {
+      toast.info("Inga leveransrader hittades från SAP för det angivna datumet");
+      setSapFetchStatus({
+        total: 0,
+        fetched: 0,
+        withShelfLife: 0,
+        withoutShelfLife: 0,
+        errorCount: 0,
+        remaining: 0,
+        visible: true,
+        isPreparing: false,
+      });
+      return;
+    }
+
+    // Filtrera bort leveransdatum som redan finns i databasen (butiksspecifikt).
+    // Leveransdatum som redan har importerats ska inte hämtas på nytt.
+    const dateSet = new Set(rows.map((r) => r.leveransdag).filter((d): d is string => d != null));
+    let alreadyDelivered: Set<string> = new Set();
+    if (dateSet.size > 0) {
+      const existing = await supabaseClient
+        .from("store_product_deliveries")
+        .select("arrival_date")
+        .eq("store_id", activeStore!.id)
+        .in("arrival_date", Array.from(dateSet));
+      alreadyDelivered = new Set((existing.data ?? []).map((d: any) => d.arrival_date));
+    }
+    const newRows = rows.filter((r) => !r.leveransdag || !alreadyDelivered.has(r.leveransdag));
+
+    if (newRows.length === 0) {
+      toast.info(
+        `Alla ${rows.length} leveransrader finns redan i databasen — inga nya datum att hämta`,
+      );
+      setSapFetchStatus({
+        total: rows.length,
+        fetched: 0,
+        withShelfLife: 0,
+        withoutShelfLife: 0,
+        errorCount: 0,
+        remaining: 0,
+        visible: true,
+        isPreparing: false,
+      });
+      return;
+    }
+
+    setDeliveryNotes(newRows);
+    setImportError(null);
+    const skipped = rows.length - newRows.length;
+    toast.success(
+      skipped > 0
+        ? `Hämtade ${newRows.length} leveransrader från SAP (${skipped} datum fanns redan i databasen)`
+        : `Hämtade ${newRows.length} leveransrader från SAP`,
+    );
+
+    setSapFetchStatus({
+      total: newRows.length,
+      fetched: newRows.length,
+      withShelfLife: 0,
+      withoutShelfLife: 0,
+      errorCount: 0,
+      remaining: 0,
+      visible: true,
+      isPreparing: false,
+    });
   };
 
   // Undo a delivery note upload: remove the imported articles' rows from

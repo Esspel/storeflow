@@ -21,8 +21,8 @@ declare global {
   };
 }
 
-// Extension ID for "Intern Proxy Bridge" - this is assigned by Chrome on installation.
-// The actual ID is shown in chrome://extensions after loading the unpacked extension.
+import { DeliveryNoteRow } from "./excel-parser";
+
 const EXTENSION_ID = "jfbjoaknkhddpdaeockdoediigpepbpo";
 
 export interface ProxyResponse {
@@ -257,14 +257,14 @@ export async function retryFetchViaProxy(
                 : "unknown"
               : "none") +
             " | FULL_ERROR_DETAIL=",
-          {
-            url: url,
-            attempt: attempt + 1,
-            maxRetries: maxRetries,
-            error: lastError.message,
-            isTransient: isTransient,
-            timestamp: new Date().toISOString(),
-          },
+        {
+          url: url,
+          attempt: attempt + 1,
+          maxRetries: maxRetries,
+          error: lastError.message,
+          isTransient: isTransient,
+          timestamp: new Date().toISOString(),
+        },
         );
         throw lastError;
       }
@@ -301,5 +301,183 @@ export async function fetchSapProductData(
     return (json.d ?? null) as SapProductData | null;
   } catch (err) {
     return null;
+  }
+}
+
+/**
+ * Fetch delivery notes (följesedlar) from SAP via the Chrome Extension proxy.
+ *
+ * Calls the ZUI_DELIVERY_NOTE_U_02 OData endpoint with a batch request to
+ * retrieve delivery note rows for a given store and delivery date.
+ *
+ * The response is multipart/mixed containing JSON data rows with delivery
+ * note information including delivery date, article/BNR, best-before date,
+ * delivered quantity, and delivery status.
+ *
+ * @param storeId - Store identifier (e.g. "15225" maps to butik 1452)
+ * @param deliveryDate - Delivery date in YYYY-MM-DD format
+ * @param deliveryDateFrom Optional second date for range requests
+ * @returns Array of delivery note rows mapped to the DeliveryNoteRow format,
+ *          or empty array on failure
+ */
+export async function fetchSapDeliveryNotes(
+  storeId: string,
+  deliveryDate: string,
+  deliveryDateFrom?: string,
+): Promise<DeliveryNoteRow[]> {
+  const url = `${SAP_BASE_URL}/sap/opu/odata/sap/ZUI_DELIVERY_NOTE_U_02/$batch`;
+
+  try {
+    const proxyResponse = await retryFetchViaProxy(url, "POST", {
+      "Content-Type": "multipart/mixed;boundary=batch_boundary_123",
+      Accept: "application/json",
+      "sap-cancel-on-close": "true",
+      "sap-messages": "transientOnly",
+      "sap-contextid-accept": "header",
+      "x-csrf-token": "3D3xEQDPLeKjrT5YVUA_-A==",
+      "x-requested-with": "XMLHttpRequest",
+    });
+
+    if (!proxyResponse.success) {
+      throw new Error(proxyResponse.error || "SAP delivery note fetch failed");
+    }
+
+    if (!proxyResponse.data) {
+      throw new Error("No response data from SAP proxy");
+    }
+
+    const responseText = proxyResponse.data;
+
+    // Find the start of the JSON results (after the boundary headers)
+    const jsonStart = responseText.indexOf("{");
+    if (jsonStart === -1) {
+      throw new Error("No JSON payload found in SAP delivery note response");
+    }
+
+    const jsonPayload = responseText.substring(jsonStart);
+    const parsed = JSON.parse(jsonPayload);
+
+    // Navigate the OData batch response structure
+    // The batch response may have the structure: { d: { results: [...] } }
+    // or directly: { results: [...] }
+    let results: any[];
+
+    if (parsed.d && parsed.d.results) {
+      results = parsed.d.results;
+    } else if (parsed.results) {
+      results = parsed.results;
+    } else {
+      return [];
+    }
+
+    if (!Array.isArray(results)) {
+      return [];
+    }
+
+    // Map SAP ZUI_DELIVERY_NOTESet fields to DeliveryNoteRow format
+    // SAP fields: deliveryDate, palletNo, article, bnr, articleDescription,
+    // vendor, descriptiveSize1, orderQuantity, orderUnit, SalesUnitsDeliveryUnit,
+    // deliveryQuantity, true_weight, bestBeforeDate, deliveryStatus,
+    // orderPricePerUnit, totalPrice, salesCategory, ExpectedQuantity,
+    // orderNumber, DeliveryNumber, sdVendorId, sdVendorName
+    // DeliveryNoteRow fields: leveransdag, pallnummer, sapProduktId, bnr,
+    // produkt, varumärke, innehåll, beställningskvantitet, beställningsenhet,
+    // enhetsomvandling, levereradKvantitet, sannViktKg, bastForeDatum,
+    // leveransstatus, prisPerLeveransenhet, totalpris, kategori,
+    // förväntadKvantitet, orderrad, ordernummer, leveransnummer
+
+    const mappedRows: DeliveryNoteRow[] = results.map((row: any) => ({
+      // Leveransdag (YYYY-MM-DD) - maps from deliveryDate
+      leveransdag: row.deliveryDate ? String(row.deliveryDate).slice(0, 10) : null,
+
+      // Pallnummer (null tillåts) - maps from palletNo
+      pallnummer: row.palletNo || "",
+
+      // SAP Produkt-ID (heltal) - maps from article
+      sapProduktId: row.article ? String(row.article) : "",
+
+      // BNR (heltal, null tillåts) - maps from bnr
+      bnr: row.bnr ? String(row.bnr) : "",
+
+      // Produkt (trimmas, trailing whitespace) - maps from articleDescription
+      produkt: row.articleDescription || "Okänd produkt",
+
+      // Varumärke (null tillåts) - maps from vendor (may be empty)
+      varumärke: row.vendor || null,
+
+      // Innehåll - maps from descriptiveSize1 (e.g. "258 ST")
+      innehåll: row.descriptiveSize1 || "",
+
+      // Beställningskvantitet - maps from orderQuantity
+      beställningskvantitet: row.orderQuantity ? String(row.orderQuantity) : "",
+
+      // Beställningsenhet - maps from orderUnit (e.g. "K01", "ST", "MIX")
+      beställningsenhet: row.orderUnit || "",
+
+      // Enhetsomvandling - maps from SalesUnitsDeliveryUnit
+      enhetsomvandling: row.SalesUnitsDeliveryUnit || "1",
+
+      // Levererad kvantitet - maps from deliveryQuantity
+      levereradKvantitet: row.deliveryQuantity
+        ? String(row.deliveryQuantity)
+        : "",
+
+      // Sann vikt(KG) - maps from true_weight
+      sannViktKg: row.true_weight
+        ? String(row.true_weight)
+        : "",
+
+      // Bäst-före-datum (YYYY-MM-DD, null tillåts) - maps from bestBeforeDate
+      bastForeDatum: row.bestBeforeDate
+        ? String(row.bestBeforeDate).slice(0, 10)
+        : null,
+
+      // Leveransstatus - maps from deliveryStatus (e.g. "Levererad", "Se pallstatus")
+      leveransstatus: row.deliveryStatus || "Levererad",
+
+      // Pris per Leveransenhet (SEK) (decimaltal) - maps from orderPricePerUnit
+      prisPerLeveransenhet:
+        row.orderPricePerUnit !== undefined && row.orderPricePerUnit !== null
+          ? String(row.orderPricePerUnit)
+          : "",
+
+      // Totalpris(SEK) (decimaltal) - maps from totalPrice
+      totalpris:
+        row.totalPrice !== undefined && row.totalPrice !== null
+          ? String(row.totalPrice)
+          : "",
+
+      // Kategori - maps from salesCategory (may be empty)
+      kategori: row.salesCategory || "",
+
+      // Förväntad kvantitet (heltal) - maps from ExpectedQuantity
+      förväntadKvantitet:
+        row.ExpectedQuantity !== undefined && row.ExpectedQuantity !== null
+          ? String(row.ExpectedQuantity)
+          : "",
+
+      // Orderrad (heltal) - maps from orderLine? Not directly available, use orderrad if present
+      orderrad: row.orderLine || "",
+
+      // Ordernummer (heltal, null tillåts) - maps from orderNumber
+      ordernummer:
+        row.orderNumber !== undefined && row.orderNumber !== null
+          ? String(row.orderNumber)
+          : "",
+
+      // Leveransnummer (nummer/sträng, null tillåts) - maps from DeliveryNumber
+      leveransnummer:
+        row.DeliveryNumber !== undefined && row.DeliveryNumber !== null
+          ? String(row.DeliveryNumber)
+          : "",
+    }));
+
+    return mappedRows;
+  } catch (err) {
+    console.error(
+      `[SAP Delivery Note] Fetch failed for store ${storeId}, date ${deliveryDate}:`,
+      err,
+    );
+    return [];
   }
 }
