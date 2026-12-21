@@ -3,6 +3,7 @@ import {
   calculateShelfLifeStatus,
   getShelfLifeStatus,
   filterShelfLifeRecords,
+  isLongShelfLifeArticle,
   shouldIncludeInReplacement,
 } from "../shelfLife";
 
@@ -35,14 +36,30 @@ describe("calculateShelfLifeStatus (gränsvärden & regressioner)", () => {
     expect(result.status).toBe("OK");
   });
 
-  it("använder minimivärdet vid exakt 18 månaders total hållbarhet", () => {
-    const result = calculateShelfLifeStatus("2024-01-01", "2025-06-25", 540);
-    expect(result.requiredDays).toBe(540);
+  it("klassar dubbla minimivärdet som exakt 18 månader utan 18-månadersregel", () => {
+    const result = calculateShelfLifeStatus("2024-01-01", "2025-06-25", 270);
+    expect(isLongShelfLifeArticle(270)).toBe(false);
+    expect(result.requiredDays).toBe(270);
   });
 
-  it("byter till nio månader när total hållbarhet är över 18 månader", () => {
-    const result = calculateShelfLifeStatus("2024-01-01", "2024-10-01", 541);
+  it("byter till nio månader när dubbla minimivärdet överstiger 18 månader", () => {
+    const result = calculateShelfLifeStatus("2024-01-01", "2024-10-01", 271);
+    expect(isLongShelfLifeArticle(271)).toBe(true);
     expect(result.requiredDays).toBe(270);
+  });
+
+  it("godkänner 341 kvarvarande dagar när minsta hållbarhet är 360 dagar", () => {
+    const result = calculateShelfLifeStatus("2026-01-01", "2026-12-08", 360);
+    expect(result.remainingDays).toBe(341);
+    expect(result.requiredDays).toBe(270);
+    expect(result.status).toBe("OK");
+  });
+
+  it("kräver minst 270 dagar för artiklar vars dubbla minsta hållbarhet överstiger 18 månader", () => {
+    const result = calculateShelfLifeStatus("2026-01-01", "2026-09-27", 360);
+    expect(result.remainingDays).toBe(269);
+    expect(result.requiredDays).toBe(270);
+    expect(result.status).toBe("Reklamation");
   });
 
   it("godkänner 140 kvarvarande dagar för en artikel med 91 dagars minimihållbarhet", () => {

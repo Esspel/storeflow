@@ -49,7 +49,22 @@ const LONG_SHELF_LIFE_THRESHOLD_DAYS = 18 * DAYS_PER_MONTH;
 const LONG_SHELF_LIFE_MINIMUM_DAYS = 9 * DAYS_PER_MONTH;
 
 /**
+ * The stored shelf-life value is the minimum required at delivery. Total
+ * shelf life is estimated as twice that value for the 18-month rule.
+ */
+export function isLongShelfLifeArticle(
+  minimumShelfLifeAtDeliveryDays: number | null | undefined,
+): boolean {
+  return (
+    typeof minimumShelfLifeAtDeliveryDays === "number" &&
+    Number.isFinite(minimumShelfLifeAtDeliveryDays) &&
+    minimumShelfLifeAtDeliveryDays * 2 > LONG_SHELF_LIFE_THRESHOLD_DAYS
+  );
+}
+
+/**
  * Core shelf life status calculation using Coop's rules:
+ * - Total shelf life is estimated as twice the minimum shelf life at delivery.
  * - Up to 18 months: require the minimum shelf life value.
  * - Over 18 months: require at least 9 months remaining.
  * If either date is missing, treats as Reklamation (for UI purposes).
@@ -57,7 +72,7 @@ const LONG_SHELF_LIFE_MINIMUM_DAYS = 9 * DAYS_PER_MONTH;
 export function calculateShelfLifeStatus(
   deliveryDate: string | null | undefined,
   bestBeforeDate: string | null | undefined,
-  totalShelfLifeDays: number,
+  minimumShelfLifeAtDeliveryDays: number,
 ): ShelfLifeAssessment {
   /**
    * Parses a date string into a UTC timestamp (ms).
@@ -93,11 +108,11 @@ export function calculateShelfLifeStatus(
   const deliveryMs = parseDate(deliveryDate);
   const bestBeforeMs = parseDate(bestBeforeDate);
   const requiredDays =
-    totalShelfLifeDays <= 0
+    minimumShelfLifeAtDeliveryDays <= 0
       ? 0
-      : totalShelfLifeDays > LONG_SHELF_LIFE_THRESHOLD_DAYS
+      : isLongShelfLifeArticle(minimumShelfLifeAtDeliveryDays)
         ? LONG_SHELF_LIFE_MINIMUM_DAYS
-        : totalShelfLifeDays;
+        : minimumShelfLifeAtDeliveryDays;
 
   if (deliveryMs === null || bestBeforeMs === null) {
     return {
@@ -115,7 +130,8 @@ export function calculateShelfLifeStatus(
     remainingDays,
     requiredDays,
     status: remainingDays < requiredDays ? "Reklamation" : "OK",
-    percentageLeft: totalShelfLifeDays > 0 ? remainingDays / totalShelfLifeDays : 0,
+    percentageLeft:
+      minimumShelfLifeAtDeliveryDays > 0 ? remainingDays / (minimumShelfLifeAtDeliveryDays * 2) : 0,
   };
 }
 

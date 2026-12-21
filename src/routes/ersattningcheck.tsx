@@ -47,6 +47,7 @@ import {
 import {
   calculateShelfLifeStatus,
   filterShelfLifeRecords,
+  isLongShelfLifeArticle,
   shouldIncludeInReplacement,
   getShelfLifeStatus,
 } from "@/lib/shelfLife";
@@ -142,6 +143,20 @@ import {
 } from "recharts";
 
 type ShelfLifeRecord = import("@/lib/shelfLife").ShelfLifeRecord;
+
+function renderLongShelfLifeBadge(shelfLifeDays: number | null | undefined) {
+  if (!isLongShelfLifeArticle(shelfLifeDays)) return null;
+
+  return (
+    <Badge
+      variant="outline"
+      className="inline-flex items-center gap-1 whitespace-nowrap border-orange-200 bg-orange-50 text-orange-700"
+    >
+      <Calendar size={13} className="text-orange-500" aria-hidden="true" />
+      &gt;18 månader
+    </Badge>
+  );
+}
 
 type DeliveryStatistic = {
   sap_article_id: string;
@@ -6006,15 +6021,7 @@ function ErstatningsCheckPage() {
                               ) : record.shelf_lifetime_days > 0 ? (
                                 <span className="inline-flex items-center gap-2">
                                   {record.shelf_lifetime_days}
-                                  {record.shelf_lifetime_days > 18 * 30 && (
-                                    <Badge
-                                      variant="outline"
-                                      className="inline-flex items-center gap-1 whitespace-nowrap"
-                                    >
-                                      <Calendar size={13} aria-hidden="true" />
-                                      18 månaders artikel
-                                    </Badge>
-                                  )}
+                                  {renderLongShelfLifeBadge(record.shelf_lifetime_days)}
                                 </span>
                               ) : (
                                 "Ej angiven"
@@ -6130,7 +6137,7 @@ function ErstatningsCheckPage() {
                     );
                     const isOneDayBelowMinimum =
                       assessment.remainingDays === assessment.requiredDays - 1 &&
-                      record.shelf_lifetime_days <= 18 * 30;
+                      !isLongShelfLifeArticle(record.shelf_lifetime_days);
                     const arrivalDateText = record.arrival_date
                       ? new Date(record.arrival_date).toLocaleDateString("sv-SE")
                       : "—";
@@ -6144,6 +6151,7 @@ function ErstatningsCheckPage() {
                             {record.product_name} {record.brand && `- ${record.brand}`}
                           </div>
                           <div className="font-mono text-xs">{record.sap_article_id}</div>
+                          {renderLongShelfLifeBadge(record.shelf_lifetime_days)}
                           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-coop-gray-900">
                             <span>
                               <span className="font-medium">Leveransnr:</span>{" "}
@@ -6802,11 +6810,16 @@ function ErstatningsCheckPage() {
                           r.best_before_date || del?.expiry_date || shelf?.expiry_date || "";
                         const arrivalDate =
                           r.arrival_date || del?.arrival_date || shelf?.arrival_date || "";
+                        const shelfLifeDays =
+                          shelf?.shelf_lifetime_days ?? del?.shelf_lifetime_days;
                         return (
                           <TableRow key={r.id}>
                             <TableCell className="font-mono text-sm">{r.sap_article_id}</TableCell>
                             <TableCell className="text-sm">
-                              {del?.product_name || shelf?.product_name || r.sap_article_id}
+                              <div>
+                                {del?.product_name || shelf?.product_name || r.sap_article_id}
+                              </div>
+                              {renderLongShelfLifeBadge(shelfLifeDays)}
                             </TableCell>
                             <TableCell className="text-sm">
                               {del?.brand || shelf?.brand || "—"}
