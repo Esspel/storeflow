@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
@@ -12,11 +12,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useBarcodeContext } from "@/lib/barcode-context";
-import { checkExtensionInstalled, retryFetchViaProxy } from "@/lib/sap-proxy";
+import { useAuth } from "@/lib/auth-context";
+import { checkExtensionInstalled, retryFetchViaProxy, type ProxyResponse } from "@/lib/sap-proxy";
 import { supabase } from "@/lib/supabase";
 import {
   applySmdScanCount,
   getKfpPerDfp,
+  getSmdDeliveryStatus,
   type SmdScanAction,
   type SmdScanTotals,
   type SmdScanUnit,
@@ -26,12 +28,31 @@ export const Route = createFileRoute("/smd-leveranscheck")({
   component: SMDLeveransCheckPage,
 });
 
+const SMD_REFERER = "https://www.smdlogistics.se/mina-sidor";
+const SMD_ACCEPT_LANGUAGE = "sv,en;q=0.9,en-GB;q=0.8,en-US;q=0.7,sv-SE;q=0.6";
+const SMD_ORDER_PAGE_SIZE = 10;
+const SMD_ORDER_HEADERS = {
+  accept: "*/*",
+  "accept-language": SMD_ACCEPT_LANGUAGE,
+  "litium-request-context":
+    '{"channelSystemId":"91771005-1c99-4ff6-b5ee-3a2beae0b188","currentPageSystemId":"a897fc53-0c68-42a7-a520-bf4fb322605b"}',
+  priority: "u=1, i",
+};
+const SMD_PRODUCT_HEADERS = {
+  accept:
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "accept-language": SMD_ACCEPT_LANGUAGE,
+  priority: "u=0, i",
+  "upgrade-insecure-requests": "1",
+};
+
 type SmdOrderRow = {
   name: string;
   articleNumber: string;
   unitQuantity: string;
   orderedQuantity: string;
   deliveredAmount: number | null;
+  notDelivered: boolean;
   link: { href: string } | null;
 };
 
@@ -94,8 +115,12 @@ function parseOrderHistory(response: string): SmdOrder[] {
         );
       }
 
-      const deliveredAmount =
-        rawRow.deliveredAmount == null ? null : Number(rawRow.deliveredAmount);
+      const notDelivered = rawRow.notDelivered === true;
+      const deliveredAmount = notDelivered
+        ? 0
+        : rawRow.deliveredAmount == null
+          ? null
+          : Number(rawRow.deliveredAmount);
       if (deliveredAmount !== null && !Number.isFinite(deliveredAmount)) {
         throw new Error(
           `Order ${orderIndex + 1}, artikel ${rawRow.articleNumber} har en ogiltig levererad mängd.`,
@@ -113,6 +138,7 @@ function parseOrderHistory(response: string): SmdOrder[] {
         unitQuantity: toDisplayString(rawRow.unitQuantity, ""),
         orderedQuantity: toDisplayString(rawRow.orderedQuantity),
         deliveredAmount,
+        notDelivered,
         link,
       };
     });
@@ -143,20 +169,29 @@ function addEanMatch(lookup: Record<string, EanMatch | null>, eanCode: string, m
   }
 }
 
-function getLocalDate(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
-
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function assertSuccessfulSmdResponse(response: ProxyResponse, url: string) {
+  if (!response.success) {
+    throw new Error(response.error || "SMD-proxyn rapporterade ett fel.");
+  }
+  if (response.status == null || response.status >= 400) {
+    const responseBody = response.data?.trim() || "";
+    console.error("[SMD-leveranscheck] SMD returnerade ett HTTP-fel.", {
+      url,
+      status: response.status ?? null,
+      responseBody: responseBody.slice(0, 4000),
+    });
+    const detail = responseBody ? ` ${responseBody.slice(0, 1000)}` : "";
+    throw new Error(`SMD svarade med HTTP ${response.status ?? "okänd status"}.${detail}`);
+  }
+}
+
 function SMDLeveransCheckPage() {
   const { onScan } = useBarcodeContext();
-  const navigate = useNavigate();
+  const { activeStore, loading: authLoading } = useAuth();
   const [extensionStatus, setExtensionStatus] = useState<"checking" | "ready" | "missing">(
     "checking",
   );
@@ -174,8 +209,12 @@ function SMDLeveransCheckPage() {
   const [fetchingData, setFetchingData] = useState(false);
   const [preparingOrder, setPreparingOrder] = useState(false);
   const [orderFetched, setOrderFetched] = useState(false);
+  const [orderRowsStoreId, setOrderRowsStoreId] = useState<string | null>(null);
+  const [savedOrdersFetchedAt, setSavedOrdersFetchedAt] = useState<string | null>(null);
+  const [orderPageIndex, setOrderPageIndex] = useState(0);
+  const [hasMoreOrderPages, setHasMoreOrderPages] = useState(true);
   const [step, setStep] = useState<1 | 2>(1);
-  const [dateFilter, setDateFilter] = useState(getLocalDate);
+  const activeStoreId = activeStore?.id ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -185,21 +224,18 @@ function SMDLeveransCheckPage() {
         if (cancelled) return;
         setExtensionStatus(installed ? "ready" : "missing");
         if (!installed) {
-          const detail =
-            "Öppna StoreFlow i Chrome på datorn och kontrollera att Intern Proxy Bridge-tillägget är installerat och aktivt.";
-          console.error("[SMD-leveranscheck] Chrome-tillägget saknas eller svarar inte.", {
-            extensionInstalled: false,
-          });
-          toast.error("SMD-kopplingen är inte tillgänglig", { description: detail });
+          console.info(
+            "[SMD-leveranscheck] Chrome-tillägget saknas; endast sparade order kan användas.",
+            {
+              extensionInstalled: false,
+            },
+          );
         }
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         setExtensionStatus("missing");
         console.error("[SMD-leveranscheck] Kunde inte kontrollera Chrome-tillägget.", error);
-        toast.error("Kunde inte kontrollera SMD-kopplingen", {
-          description: getErrorMessage(error),
-        });
       });
 
     return () => {
@@ -207,25 +243,107 @@ function SMDLeveransCheckPage() {
     };
   }, []);
 
-  const fetchOrderHistory = async () => {
-    if (!dateFilter) {
-      toast.error("Välj ett datum innan du hämtar order.");
+  useEffect(() => {
+    if (authLoading || !activeStoreId) return;
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("smd_leveranscheck_order_batches")
+          .select("orders, fetched_at, page_index, has_more")
+          .eq("store_id", activeStoreId)
+          .order("fetched_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        if (cancelled) return;
+
+        scannedAmountsRef.current = {};
+        setScannedAmounts({});
+        pendingScanRef.current = null;
+        setPendingScan(null);
+        setSelectedOrder("");
+        setProductLookup({});
+        setStep(1);
+        if (!data) {
+          setOrderRows([]);
+          setOrderFetched(false);
+          setSavedOrdersFetchedAt(null);
+          setOrderPageIndex(0);
+          setHasMoreOrderPages(true);
+          return;
+        }
+
+        const orders = parseOrderHistory(JSON.stringify({ orders: data.orders }));
+        setOrderRows(orders);
+        setOrderFetched(true);
+        setSavedOrdersFetchedAt(data.fetched_at);
+        setOrderPageIndex(data.page_index);
+        setHasMoreOrderPages(data.has_more);
+        console.info("[SMD-leveranscheck] Sparad orderhistorik laddad för aktiv butik.", {
+          storeId: activeStoreId,
+          orderCount: orders.length,
+          pageIndex: data.page_index,
+          hasMore: data.has_more,
+          fetchedAt: data.fetched_at,
+        });
+      } catch (error) {
+        if (cancelled) return;
+        console.error("[SMD-leveranscheck] Kunde inte ladda sparad orderhistorik.", {
+          storeId: activeStoreId,
+          error,
+        });
+        toast.error("Sparade SMD-order kunde inte laddas", {
+          description: getErrorMessage(error),
+        });
+        setOrderRows([]);
+        setOrderFetched(false);
+        setSelectedOrder("");
+        setProductLookup({});
+        setSavedOrdersFetchedAt(null);
+        setOrderPageIndex(0);
+        setHasMoreOrderPages(true);
+      } finally {
+        if (!cancelled) setOrderRowsStoreId(activeStoreId);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStoreId, authLoading]);
+
+  const fetchOrderHistory = async (pageIndex = 1) => {
+    if (!activeStoreId) {
+      toast.error("Välj en aktiv butik innan du hämtar order.");
+      return;
+    }
+    if (pageIndex > 1 && (orderRowsStoreId !== activeStoreId || !hasMoreOrderPages)) {
+      toast.error("Det finns ingen tillgänglig nästa sida att hämta.");
+      return;
+    }
+    if (extensionStatus !== "ready") {
+      toast.error("SMD-order kan bara hämtas från en dator med SMD-kopplingen.", {
+        description: "Öppna sidan i Chrome med Intern Proxy Bridge-tillägget installerat.",
+      });
       return;
     }
 
     setFetchingData(true);
-    setOrderRows([]);
-    setOrderFetched(false);
-    setSelectedOrder("");
-    setStep(1);
+    if (pageIndex === 1) {
+      setSelectedOrder("");
+      setStep(1);
+    }
 
     const endpoint = new URL("https://www.smdlogistics.se/api/order");
     endpoint.search = new URLSearchParams({
-      pageIndex: "1",
+      pageIndex: String(pageIndex),
       showMyOrders: "false",
-      pageSize: "10",
+      pageSize: String(SMD_ORDER_PAGE_SIZE),
       customerNumber: "",
-      fromDate: dateFilter,
+      fromDate: "",
       toDate: "",
       sortDescending: "true",
     }).toString();
@@ -233,34 +351,66 @@ function SMDLeveransCheckPage() {
     try {
       console.info("[SMD-leveranscheck] Hämtar orderhistorik.", {
         endpoint: endpoint.toString(),
-        date: dateFilter,
+        storeId: activeStoreId,
+        pageIndex,
       });
-      const response = await retryFetchViaProxy(endpoint.toString(), "GET", {});
-      if (!response.success) throw new Error(response.error || "SMD-proxyn rapporterade ett fel.");
-      if (response.status == null || response.status >= 400) {
-        throw new Error(`SMD svarade med HTTP ${response.status ?? "okänd status"}.`);
-      }
+      const response = await retryFetchViaProxy(
+        endpoint.toString(),
+        "GET",
+        SMD_ORDER_HEADERS,
+        3,
+        500,
+        undefined,
+        SMD_REFERER,
+      );
+      assertSuccessfulSmdResponse(response, endpoint.toString());
       if (!response.data) throw new Error("SMD svarade utan orderdata.");
 
-      const orders = parseOrderHistory(response.data);
+      const pageOrders = parseOrderHistory(response.data);
+      const existingOrders = pageIndex === 1 || orderRowsStoreId !== activeStoreId ? [] : orderRows;
+      const ordersById = new Map(existingOrders.map((order) => [order.orderId, order]));
+      for (const order of pageOrders) ordersById.set(order.orderId, order);
+      const orders = [...ordersById.values()];
+      const hasMore = pageOrders.length >= SMD_ORDER_PAGE_SIZE;
+      const fetchedAt = new Date().toISOString();
+      const { error: saveError } = await supabase.from("smd_leveranscheck_order_batches").insert({
+        store_id: activeStoreId,
+        orders,
+        page_index: pageIndex,
+        has_more: hasMore,
+        fetched_at: fetchedAt,
+      });
+      if (saveError) {
+        throw new Error(`Orderna hämtades men kunde inte sparas: ${saveError.message}`);
+      }
+
       setOrderRows(orders);
       setOrderFetched(true);
+      setOrderRowsStoreId(activeStoreId);
+      setSavedOrdersFetchedAt(fetchedAt);
+      setOrderPageIndex(pageIndex);
+      setHasMoreOrderPages(hasMore);
       console.info("[SMD-leveranscheck] Orderhistorik hämtad.", {
-        date: dateFilter,
+        storeId: activeStoreId,
         orderCount: orders.length,
+        pageIndex,
+        pageOrderCount: pageOrders.length,
+        hasMore,
+        fetchedAt,
       });
-      if (orders.length === 0) {
-        toast.info("Inga SMD-order hittades för datumet", {
-          description: "Kontrollera datumet eller prova att hämta order igen.",
-        });
+      if (pageOrders.length === 0 && pageIndex > 1) {
+        toast.info("Det finns inga fler SMD-order att hämta.");
+      } else if (orders.length === 0) {
+        toast.info("Inga SMD-order hittades.");
       } else {
-        toast.success(`${orders.length} order från SMD hämtades.`);
+        toast.success(`${pageOrders.length} order från sida ${pageIndex} hämtades.`);
       }
     } catch (error) {
       const detail = getErrorMessage(error);
       console.error("[SMD-leveranscheck] Kunde inte hämta orderhistorik.", {
         endpoint: endpoint.toString(),
-        date: dateFilter,
+        storeId: activeStoreId,
+        pageIndex,
         error,
       });
       toast.error("SMD-order kunde inte hämtas", { description: detail });
@@ -279,14 +429,22 @@ function SMDLeveransCheckPage() {
       throw new Error(`Produktlänken för artikel ${row.articleNumber} är ogiltig.`);
     }
 
-    const response = await retryFetchViaProxy(productUrl.toString(), "GET", {});
-    if (!response.success) throw new Error(response.error || "SMD-proxyn rapporterade ett fel.");
-    if (response.status == null || response.status >= 400) {
-      throw new Error(`SMD svarade med HTTP ${response.status ?? "okänd status"}.`);
-    }
+    const response = await retryFetchViaProxy(
+      productUrl.toString(),
+      "GET",
+      SMD_PRODUCT_HEADERS,
+      3,
+      500,
+      undefined,
+      SMD_REFERER,
+    );
+    assertSuccessfulSmdResponse(response, productUrl.toString());
 
     const document = new DOMParser().parseFromString(response.data ?? "", "text/html");
-    const productInfo = document.querySelector("section.tab__content-container")?.textContent ?? "";
+    const productInfo =
+      document
+        .querySelector("section.tab__content-container h2.product-info__title")
+        ?.closest("section.tab__content-container")?.textContent ?? "";
     const dfpCode = productInfo.match(/Ean-kod\s+DFP[^0-9]*(\d+)/i)?.[1];
     const kfpCode = productInfo.match(/Ean-kod\s+KFP[^0-9]*(\d+)/i)?.[1];
     const eans: EanCacheRow[] = [];
@@ -310,6 +468,11 @@ function SMDLeveransCheckPage() {
   };
 
   const prepareOrder = async () => {
+    if (!activeStoreId || orderRowsStoreId !== activeStoreId) {
+      toast.error("Butikens sparade order har inte laddats ännu.");
+      return;
+    }
+
     const order = orderRows.find((candidate) => candidate.orderId === selectedOrder);
     if (!order) {
       toast.error("Välj en order innan du går vidare.");
@@ -366,6 +529,12 @@ function SMDLeveransCheckPage() {
       for (const row of uniqueRows.values()) {
         const types = cachedTypes.get(row.articleNumber);
         if (types?.has("dfp") && types.has("kfp")) continue;
+        if (extensionStatus !== "ready") {
+          eanErrors.push(
+            `${row.articleNumber}: EAN saknas i cachen. Förbered ordern på en dator med SMD-kopplingen innan du skannar på handdatorn.`,
+          );
+          continue;
+        }
         try {
           const fetchedEans = await fetchEansFromProduct(row);
           for (const ean of fetchedEans) {
@@ -401,6 +570,7 @@ function SMDLeveransCheckPage() {
       }
     } catch (error) {
       console.error("[SMD-leveranscheck] Kunde inte förbereda orderkontrollen.", {
+        storeId: activeStoreId,
         orderId: selectedOrder,
         error,
       });
@@ -505,7 +675,9 @@ function SMDLeveransCheckPage() {
 
   const handleScan = useCallback(
     (rawCode: string) => {
-      if (step !== 2 || !selectedOrder) return;
+      if (step !== 2 || !selectedOrder || !activeStoreId || orderRowsStoreId !== activeStoreId) {
+        return;
+      }
       if (pendingScanRef.current) {
         console.warn(
           "[SMD-leveranscheck] Skanning ignorerades medan bekräftelsedialogen är öppen.",
@@ -568,7 +740,7 @@ function SMDLeveransCheckPage() {
       setAddQuantity("1");
       setTotalQuantity(String(currentUnitCount + 1));
     },
-    [orderRows, productLookup, selectedOrder, step],
+    [activeStoreId, orderRows, orderRowsStoreId, productLookup, selectedOrder, step],
   );
 
   useEffect(() => {
@@ -576,7 +748,10 @@ function SMDLeveransCheckPage() {
     return onScan(handleScan);
   }, [handleScan, onScan, step]);
 
-  const activeOrder = orderRows.find((order) => order.orderId === selectedOrder);
+  const activeOrder =
+    orderRowsStoreId === activeStoreId
+      ? orderRows.find((order) => order.orderId === selectedOrder)
+      : undefined;
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
@@ -600,62 +775,79 @@ function SMDLeveransCheckPage() {
         </li>
       </ol>
 
-      {extensionStatus === "checking" ? (
+      {authLoading || (activeStoreId !== null && orderRowsStoreId !== activeStoreId) ? (
         <p role="status" className="py-8 text-center text-coop-gray-600">
-          Kontrollerar anslutningen till SMD …
+          Laddar sparade SMD-order …
         </p>
-      ) : extensionStatus === "missing" ? (
-        <section className="rounded-md border border-coop-gray-300 p-5">
-          <h2 className="mb-2 text-lg font-semibold">SMD-kopplingen är inte tillgänglig</h2>
-          <p className="mb-4 text-sm text-coop-gray-600">
-            Öppna StoreFlow i Chrome på datorn och kontrollera att Intern Proxy Bridge-tillägget är
-            installerat och aktivt. Därefter kan du hämta order från SMD.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate({ to: "/" })}
-            className="rounded-md bg-green-600 px-4 py-2 text-white hover:bg-green-700"
-          >
-            Till startsidan
-          </button>
-        </section>
+      ) : !activeStore ? (
+        <p role="status" className="rounded-md border border-coop-gray-300 p-4 text-sm">
+          Välj en aktiv butik för att visa eller hämta butikens SMD-order.
+        </p>
       ) : step === 1 ? (
         <section className="space-y-5">
           <div>
             <h2 className="mb-2 text-xl font-bold">Steg 1: Hämta och välj order</h2>
             <p className="mb-3 text-sm text-coop-gray-600">
-              Välj datum och hämta orderhistoriken från SMD. Välj sedan den order som ska
-              kontrolleras.
+              Hämta första sidan från SMD och välj sedan ordern som ska kontrolleras. Du kan hämta
+              fler sidor vid behov. Orderlistan sparas för {activeStore.name} så att kontrollen kan
+              fortsätta på en handdator.
             </p>
-            <label htmlFor="smd-date" className="mb-1 block text-sm font-medium">
-              Orderdatum
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="smd-date"
-                type="date"
-                value={dateFilter}
-                onChange={(event) => setDateFilter(event.target.value)}
-                className="rounded-md border border-coop-gray-300 px-3 py-2 text-sm"
-              />
+            {extensionStatus === "ready" && (
+              <p className="mb-3 text-sm text-coop-gray-600">
+                Om du ska fortsätta på en handdator: välj ordern och gå vidare här på datorn först.
+                Då hämtas och sparas artikelns EAN-koder.
+              </p>
+            )}
+            {extensionStatus === "missing" ? (
+              <p role="status" className="mb-3 rounded-md border border-coop-gray-300 p-3 text-sm">
+                Nya order hämtas på en dator med Chrome och Intern Proxy Bridge-tillägget. Sparade
+                order kan öppnas och kontrolleras här.
+              </p>
+            ) : extensionStatus === "checking" ? (
+              <p role="status" className="mb-3 text-sm text-coop-gray-600">
+                Kontrollerar SMD-kopplingen …
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void fetchOrderHistory()}
+              disabled={fetchingData || extensionStatus !== "ready" || !activeStoreId}
+              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {fetchingData
+                ? "Hämtar order …"
+                : orderFetched
+                  ? "Hämta första sidan på nytt"
+                  : "Hämta från SMD"}
+            </button>
+            {orderFetched && hasMoreOrderPages && (
               <button
                 type="button"
-                onClick={() => void fetchOrderHistory()}
-                disabled={fetchingData}
-                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => void fetchOrderHistory(orderPageIndex + 1)}
+                disabled={
+                  fetchingData || extensionStatus !== "ready" || orderRowsStoreId !== activeStoreId
+                }
+                className="ml-2 rounded-md border border-coop-gray-300 px-4 py-2 transition-colors hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {fetchingData
-                  ? "Hämtar order …"
-                  : orderFetched
-                    ? "Hämta order igen"
-                    : "Hämta SMD-order"}
+                {fetchingData ? "Hämtar order …" : `Hämta nästa sida (${orderPageIndex + 1})`}
               </button>
-            </div>
+            )}
+            {orderFetched && !hasMoreOrderPages && (
+              <p role="status" className="mt-2 text-sm text-coop-gray-600">
+                Alla tillgängliga sidor med order har hämtats.
+              </p>
+            )}
           </div>
+
+          {savedOrdersFetchedAt && (
+            <p role="status" className="text-sm text-coop-gray-600">
+              Den sparade orderlistan hämtades {savedOrdersFetchedAt}.
+            </p>
+          )}
 
           {orderFetched && orderRows.length === 0 && (
             <p role="status" className="rounded-md border border-coop-gray-300 p-4 text-sm">
-              Inga order hittades för det valda datumet.
+              Inga order hittades i den senast hämtade SMD-orderhistoriken.
             </p>
           )}
 
@@ -733,19 +925,13 @@ function SMDLeveransCheckPage() {
                   const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
                   const scannedDfp = totals.dfp + (kfpPerDfp ? totals.kfp / kfpPerDfp : 0);
                   const expected = row.deliveredAmount;
-                  const difference = expected === null ? null : expected - scannedDfp;
-                  const status =
-                    totals.dfp === 0 && totals.kfp === 0
-                      ? "Ej skannad"
-                      : expected === null
-                        ? "Kan inte jämföra mängden"
-                        : Math.abs(difference ?? 0) < 0.01
-                          ? "Stämmer"
-                          : totals.kfp > 0 && !kfpPerDfp
-                            ? "Omräkning saknas"
-                            : difference !== null && difference > 0
-                              ? `Kvar att skanna: ${difference.toFixed(2)}`
-                              : `Överskott: ${Math.abs(difference ?? 0).toFixed(2)}`;
+                  const status = getSmdDeliveryStatus({
+                    notDelivered: row.notDelivered,
+                    expectedDfp: expected,
+                    scannedDfp,
+                    scannedKfp: totals.kfp,
+                    kfpPerDfp,
+                  });
                   const hasEan = Object.values(productLookup).some(
                     (match) => match?.articleNumber === row.articleNumber,
                   );
@@ -778,6 +964,11 @@ function SMDLeveransCheckPage() {
                       <td className="border p-2 text-center">{row.orderedQuantity}</td>
                       <td className="border p-2 text-center">
                         {expected === null ? "Uppgift saknas" : expected}
+                        {row.notDelivered && (
+                          <div className="text-xs font-medium text-red-700">
+                            Ej levererad enligt SMD
+                          </div>
+                        )}
                       </td>
                       <td className="border p-2 text-center">{scannedLabel || "–"}</td>
                       <td className="border p-2 text-center">{status}</td>

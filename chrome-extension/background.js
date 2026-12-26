@@ -30,13 +30,13 @@ chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => 
       const url = request.url;
       const startTime = Date.now();
       try {
+        const headers = new Headers(request.headers || {});
+        if (!headers.has("Accept")) headers.set("Accept", "application/json");
         const response = await fetch(url, {
           method: request.method || "GET",
-          headers: {
-            ...request.headers,
-            Accept: "application/json",
-          },
+          headers,
           credentials: "include", // Sends saved auth cookies for the internal domain
+          ...(request.referrer ? { referrer: request.referrer } : {}),
         });
         const text = await response.text();
         const duration = Date.now() - startTime;

@@ -40,6 +40,7 @@ interface SapProxyMessage {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  referrer?: string;
 }
 
 interface SapProxyResponse {
@@ -158,6 +159,7 @@ export function fetchViaProxy(
   method: string = "GET",
   headers: Record<string, string> = {},
   body?: string,
+  referrer?: string,
 ): Promise<ProxyResponse> {
   return new Promise((resolve, reject) => {
     if (!window.chrome || !chrome.runtime) {
@@ -178,6 +180,7 @@ export function fetchViaProxy(
         method: method,
         headers: headers,
         body,
+        referrer,
       } as SapProxyMessage,
       (response: unknown) => {
         clearTimeout(timer);
@@ -346,12 +349,13 @@ export async function retryFetchViaProxy(
   maxRetries: number = 3,
   baseDelayMs: number = 500,
   body?: string,
+  referrer?: string,
 ): Promise<ProxyResponse> {
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await fetchViaProxy(url, method, headers, body);
+      return await fetchViaProxy(url, method, headers, body, referrer);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       const isTransient =

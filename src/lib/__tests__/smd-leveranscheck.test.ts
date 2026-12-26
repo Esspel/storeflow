@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySmdScanCount, getKfpPerDfp } from "../smd-leveranscheck";
+import { applySmdScanCount, getKfpPerDfp, getSmdDeliveryStatus } from "../smd-leveranscheck";
 
 describe("getKfpPerDfp", () => {
   it("uses an explicit KFP quantity from the order unit", () => {
@@ -28,5 +28,40 @@ describe("applySmdScanCount", () => {
     expect(() => applySmdScanCount({ dfp: 0, kfp: 0 }, "dfp", "add", 0)).toThrow();
     expect(() => applySmdScanCount({ dfp: 0, kfp: 0 }, "kfp", "set", -1)).toThrow();
     expect(() => applySmdScanCount({ dfp: 0, kfp: 0 }, "kfp", "set", 1.5)).toThrow();
+  });
+});
+
+describe("getSmdDeliveryStatus", () => {
+  it("flags items SMD marked as not delivered, including scanned items", () => {
+    expect(
+      getSmdDeliveryStatus({
+        notDelivered: true,
+        expectedDfp: 0,
+        scannedDfp: 0,
+        scannedKfp: 0,
+        kfpPerDfp: null,
+      }),
+    ).toBe("Ej levererad enligt SMD");
+    expect(
+      getSmdDeliveryStatus({
+        notDelivered: true,
+        expectedDfp: 0,
+        scannedDfp: 0,
+        scannedKfp: 1,
+        kfpPerDfp: null,
+      }),
+    ).toBe("Avvikelse: hittad trots ej levererad");
+  });
+
+  it("does not mark a row as matching when KFP conversion is missing", () => {
+    expect(
+      getSmdDeliveryStatus({
+        notDelivered: false,
+        expectedDfp: 1,
+        scannedDfp: 1,
+        scannedKfp: 1,
+        kfpPerDfp: null,
+      }),
+    ).toBe("Omräkning saknas");
   });
 });
