@@ -43,7 +43,7 @@ export function applySmdScanCount(
   action: SmdScanAction,
   quantity: number,
 ): SmdScanTotals {
-  if (!Number.isInteger(quantity) || quantity < 0 || (action === "add" && quantity === 0)) {
+  if (!Number.isInteger(quantity) || (action === "add" && quantity === 0)) {
     throw new Error("Ange ett giltigt heltal. Antalet att lägga till måste vara större än noll.");
   }
 

@@ -215,6 +215,12 @@ function getUnitName(row: SmdOrderRow): string {
   return "B-pack";
 }
 
+function getPluralUnitName(unit: string): string {
+  if (unit === "Limpa") return "Limpor";
+  if (unit === "Stock") return "Stockar";
+  return unit;
+}
+
 function getProductImageUrl(row: SmdOrderRow): string | null {
   if (!row.imageUrl) return null;
   try {
@@ -239,8 +245,13 @@ function isCompleted(row: SmdOrderRow, totals: ScanTotals): boolean {
 function formatScanned(totals: ScanTotals, row: SmdOrderRow): string {
   const unitName = getUnitName(row);
   const parts: string[] = [];
-  if (totals.dfp > 0) parts.push(`${totals.dfp} ${unitName}`);
-  if (totals.kfp > 0) parts.push(`${totals.kfp} KFP`);
+  if (totals.dfp > 0) {
+    const plural = totals.dfp === 1 ? unitName : getPluralUnitName(unitName);
+    parts.push(`${totals.dfp} ${plural}`);
+  }
+  if (totals.kfp > 0) {
+    parts.push(`${totals.kfp} KFP`);
+  }
   return parts.length > 0 ? parts.join(" + ") : "–";
 }
 
@@ -903,17 +914,29 @@ function SMDLeveransCheckPage() {
     const scannedDfp = scannedDfpOf(next, kfpPerDfp);
     const write = (scanWriteQueues.current.get(key) ?? Promise.resolve())
       .then(async () => {
-        const { error } = await supabase.from("smd_leveranscheck_checks").upsert(
-          {
+        const { error: updateError, count } = await supabase
+          .from("smd_leveranscheck_checks")
+          .update({
+            expected_dfp: pending.row.deliveredAmount ?? 0,
+            scanned_dfp: scannedDfp,
+            scanned_kfp: next.kfp,
+          })
+          .eq("order_id", pending.orderId)
+          .eq("article_number", pending.row.articleNumber);
+
+        if (updateError) throw updateError;
+
+        if (count === 0 || count === null) {
+          const { error: insertError } = await supabase.from("smd_leveranscheck_checks").insert({
             order_id: pending.orderId,
             article_number: pending.row.articleNumber,
             expected_dfp: pending.row.deliveredAmount ?? 0,
             scanned_dfp: scannedDfp,
             scanned_kfp: next.kfp,
-          },
-          { onConflict: "order_id,article_number" },
-        );
-        if (error) throw error;
+          });
+
+          if (insertError) throw insertError;
+        }
       })
       .catch((error: unknown) => {
         console.error("[SMD-leveranscheck] Kunde inte spara skanningen.", {
@@ -1463,19 +1486,29 @@ function SMDLeveransCheckPage() {
                           src={imageUrl}
                           alt={row.name}
                           className="shrink-0 rounded-lg w-16 h-16 object-cover border border-coop-gray-200"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            target.style.display = "none";
+                            const fallback = target.nextElementSibling as HTMLElement | null;
+                            if (fallback) fallback.style.display = "flex";
+                          }}
                         />
-                      ) : (
-                        <div className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-400 text-xs">
+                      ) : null}
+                      {!imageUrl || true ? (
+                        <div
+                          className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-600 text-xs"
+                          style={{ display: imageUrl ? "none" : "flex" }}
+                        >
                           Foto saknas
                         </div>
-                      )}
+                      ) : null}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-1">
                           <span className="font-semibold text-coop-gray-900">{row.name}</span>
                           <span className="text-xs text-coop-gray-600">{row.articleNumber}</span>
                         </div>
                         <p className="text-xs text-coop-gray-600">
-                          {row.unitQuantity ? `Förpackning: {row.unitQuantity}` : ""}
+                          {row.unitQuantity ? `Förpackning: ${row.unitQuantity}` : ""}
                         </p>
                         {!hasEan && (
                           <p className="mt-0.5 text-xs font-medium text-red-700">EAN-kod saknas</p>
@@ -1495,14 +1528,16 @@ function SMDLeveransCheckPage() {
                           type="button"
                           onClick={() => removeScanUnit(row, "dfp", unitName)}
                           disabled={totals.dfp <= 0 && totals.kfp <= 0}
-                          className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label="Minska antal"
                         >
                           −
                         </button>
                         <button
                           type="button"
                           onClick={() => addScanUnit(row, "dfp", unitName)}
-                          className="shrink-0 rounded-md border border-green-700 bg-green-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-green-700"
+                          className="flex h-11 w-11 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
+                          aria-label="Öka antal"
                         >
                           +
                         </button>
@@ -1567,9 +1602,9 @@ function SMDLeveransCheckPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-1">
                           <span className="font-medium text-emerald-900">{row.name}</span>
-                          <span className="text-xs text-emerald-600">{row.articleNumber}</span>
+                          <span className="text-xs text-emerald-800">{row.articleNumber}</span>
                         </div>
-                        <p className="text-xs text-emerald-600">
+                        <p className="text-xs text-emerald-800">
                           {formatScanned(totals, row)} · klart
                         </p>
                       </div>
@@ -1577,14 +1612,14 @@ function SMDLeveransCheckPage() {
                         <button
                           type="button"
                           onClick={() => removeScanUnit(row, "dfp", unitName)}
-                          className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100"
+                          className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100"
                         >
                           −
                         </button>
                         <button
                           type="button"
                           onClick={() => addScanUnit(row, "dfp", unitName)}
-                          className="shrink-0 rounded-md border border-green-700 bg-green-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-green-700"
+                          className="flex h-11 w-11 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
                         >
                           +
                         </button>
@@ -1636,9 +1671,9 @@ function SMDLeveransCheckPage() {
                         <div className="flex-1 min-w-0">
                           <div className="flex items-baseline gap-1">
                             <span className="font-medium text-amber-900">{row.name}</span>
-                            <span className="text-xs text-amber-600">{row.articleNumber}</span>
+                            <span className="text-xs text-amber-800">{row.articleNumber}</span>
                           </div>
-                          <p className="text-xs text-amber-600">
+                          <p className="text-xs text-amber-800">
                             Ej levererad enligt SMD · skannat: {formatScanned(totals, row)}
                           </p>
                         </div>
@@ -1646,14 +1681,14 @@ function SMDLeveransCheckPage() {
                           <button
                             type="button"
                             onClick={() => removeScanUnit(row, "dfp", unitName)}
-                            className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100"
+                            className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100"
                           >
                             −
                           </button>
                           <button
                             type="button"
                             onClick={() => addScanUnit(row, "dfp", unitName)}
-                            className="shrink-0 rounded-md border border-amber-700 bg-amber-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                            className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-600 text-base font-bold text-white hover:bg-amber-700"
                           >
                             +
                           </button>
