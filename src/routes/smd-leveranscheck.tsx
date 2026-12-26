@@ -851,8 +851,6 @@ function SMDLeveransCheckPage() {
         toast.error("Vissa EAN-koder kunde inte hämtas", {
           description: eanErrors.join("\n"),
         });
-      } else {
-        toast.success("Orderkontrollen är klar.");
       }
     } catch (error) {
       console.error("[SMD-leveranscheck] Kunde inte förbereda orderkontrollen.", {
@@ -1346,7 +1344,7 @@ function SMDLeveransCheckPage() {
                 type="button"
                 onClick={() => void prepareOrder()}
                 disabled={!selectedOrder || preparingOrder}
-                className="hidden md:inline-block rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {preparingOrder ? "Förbereder order …" : "Nästa: kontrollera leveransen"}
               </button>
