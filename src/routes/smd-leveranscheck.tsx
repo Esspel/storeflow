@@ -690,9 +690,36 @@ function SMDLeveransCheckPage() {
       eans.push({ article_number: row.articleNumber, ean_type: "kfp", ean_code: kfpCode });
     }
     if (eans.length === 0) {
+      // Still try to extract image URL before throwing
+      const imgEl = document.querySelector(
+        "img.product-image, img.product__image, .product-info img, img[src*='/storage/']",
+      );
+      const imgSrc = imgEl?.getAttribute("src") || row.imageUrl;
+      if (imgSrc) {
+        try {
+          const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
+          setProductImages((prev) => ({ ...prev, [row.articleNumber]: imgUrl }));
+        } catch {
+          // ignore
+        }
+      }
       throw new Error(
         `SMD:s produktsida innehöll inga identifierbara EAN-koder för ${row.articleNumber}.`,
       );
+    }
+
+    // Extract product image URL from the page
+    const imgEl = document.querySelector(
+      "img.product-image, img.product__image, .product-info img, img[src*='/storage/']",
+    );
+    const imgSrc = imgEl?.getAttribute("src") || row.imageUrl;
+    if (imgSrc) {
+      try {
+        const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
+        setProductImages((prev) => ({ ...prev, [row.articleNumber]: imgUrl }));
+      } catch {
+        // ignore
+      }
     }
 
     const { error } = await supabase
@@ -762,62 +789,39 @@ function SMDLeveransCheckPage() {
       const eanErrors: string[] = [];
       const uniqueRows = new Map(order.orderRows.map((row) => [row.articleNumber, row]));
       for (const row of uniqueRows.values()) {
-        // Fetch product image via proxy if available
-        if (row.imageUrl && extensionStatus === "ready") {
-          const imgUrl = getProductImageUrl(row);
-          if (imgUrl) {
-            try {
-              const response = await retryFetchViaProxy(
-                imgUrl,
-                "GET",
-                { accept: "image/*" },
-                2,
-                500,
-                undefined,
-                SMD_REFERER,
-              );
-              if (response.success && response.data) {
-                // Try to create a data URL from the response
-                const contentType = response.headers?.["content-type"] || "image/png";
-                let dataUrl: string;
-                try {
-                  // Try base64 first
-                  dataUrl = `data:${contentType};base64,${btoa(unescape(encodeURIComponent(response.data)))}`;
-                } catch {
-                  // Fall back to direct URL
-                  dataUrl = imgUrl;
-                }
-                setProductImages((prev) => ({ ...prev, [row.articleNumber]: dataUrl }));
-              }
-            } catch {
-              // Image fetch failed, fall back to direct URL
-            }
-          }
-        }
         const types = cachedTypes.get(row.articleNumber);
-        if (types?.has("dfp") && types.has("kfp")) continue;
-        if (extensionStatus !== "ready") {
-          eanErrors.push(
-            `${row.articleNumber}: EAN saknas i cachen. Förbered ordern på en dator med SMD-kopplingen innan du skannar på handdatorn.`,
-          );
-          continue;
-        }
-        try {
-          const fetchedEans = await fetchEansFromProduct(row);
-          for (const ean of fetchedEans) {
-            addEanMatch(lookup, ean.ean_code, {
-              articleNumber: ean.article_number,
-              type: ean.ean_type,
+        // Always fetch product page to extract image URL if not already cached
+        if (extensionStatus === "ready" && !productImages[row.articleNumber]) {
+          try {
+            const fetchedEans = await fetchEansFromProduct(row);
+            // Only add EANs if not already cached
+            if (!types?.has("dfp") || !types.has("kfp")) {
+              for (const ean of fetchedEans) {
+                addEanMatch(lookup, ean.ean_code, {
+                  articleNumber: ean.article_number,
+                  type: ean.ean_type,
+                });
+              }
+            }
+          } catch (error) {
+            const detail = getErrorMessage(error);
+            // Only report EAN errors if EANs aren't cached
+            if (!types?.has("dfp") || !types.has("kfp")) {
+              eanErrors.push(`${row.articleNumber}: ${detail}`);
+            }
+            console.error("[SMD-leveranscheck] Kunde inte läsa produktens EAN-koder.", {
+              orderId: selectedOrder,
+              articleNumber: row.articleNumber,
+              error,
             });
           }
-        } catch (error) {
-          const detail = getErrorMessage(error);
-          eanErrors.push(`${row.articleNumber}: ${detail}`);
-          console.error("[SMD-leveranscheck] Kunde inte läsa produktens EAN-koder.", {
-            orderId: selectedOrder,
-            articleNumber: row.articleNumber,
-            error,
-          });
+        } else if (!types?.has("dfp") || !types.has("kfp")) {
+          // No extension, report EAN errors
+          if (extensionStatus !== "ready") {
+            eanErrors.push(
+              `${row.articleNumber}: EAN saknas i cachen. Förbered ordern på en dator med SMD-kopplingen innan du skannar på handdatorn.`,
+            );
+          }
         }
       }
 
@@ -947,30 +951,14 @@ function SMDLeveransCheckPage() {
     const scannedDfp = scannedDfpOf(next, kfpPerDfp);
     const write = (scanWriteQueues.current.get(key) ?? Promise.resolve())
       .then(async () => {
-        const { error: updateError, data: updateData } = await supabase
-          .from("smd_leveranscheck_checks")
-          .update({
-            expected_dfp: pending.row.deliveredAmount ?? 0,
-            scanned_dfp: scannedDfp,
-            scanned_kfp: next.kfp,
-          })
-          .eq("order_id", pending.orderId)
-          .eq("article_number", pending.row.articleNumber)
-          .select();
-
-        if (updateError) throw updateError;
-
-        if (!updateData || updateData.length === 0) {
-          const { error: insertError } = await supabase.from("smd_leveranscheck_checks").insert({
-            order_id: pending.orderId,
-            article_number: pending.row.articleNumber,
-            expected_dfp: pending.row.deliveredAmount ?? 0,
-            scanned_dfp: scannedDfp,
-            scanned_kfp: next.kfp,
-          });
-
-          if (insertError) throw insertError;
-        }
+        const { error } = await supabase.rpc("upsert_smd_check", {
+          p_order_id: pending.orderId,
+          p_article_number: pending.row.articleNumber,
+          p_expected_dfp: pending.row.deliveredAmount ?? 0,
+          p_scanned_dfp: scannedDfp,
+          p_scanned_kfp: next.kfp,
+        });
+        if (error) throw error;
       })
       .catch((error: unknown) => {
         console.error("[SMD-leveranscheck] Kunde inte spara skanningen.", {
