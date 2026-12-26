@@ -297,10 +297,11 @@ function SMDLeveransCheckPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyRequestId = useRef(0);
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [lastScanned, setLastScanned] = useState<LastScanned | null>(null);
+  const [productImages, setProductImages] = useState<Record<string, string>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [notDeliveredExpanded, setNotDeliveredExpanded] = useState(false);
-  const [lastScanned, setLastScanned] = useState<LastScanned | null>(null);
   const activeStoreId = activeStore?.id ?? null;
 
   const getAudioContext = () => {
@@ -761,6 +762,38 @@ function SMDLeveransCheckPage() {
       const eanErrors: string[] = [];
       const uniqueRows = new Map(order.orderRows.map((row) => [row.articleNumber, row]));
       for (const row of uniqueRows.values()) {
+        // Fetch product image via proxy if available
+        if (row.imageUrl && extensionStatus === "ready") {
+          const imgUrl = getProductImageUrl(row);
+          if (imgUrl) {
+            try {
+              const response = await retryFetchViaProxy(
+                imgUrl,
+                "GET",
+                { accept: "image/*" },
+                2,
+                500,
+                undefined,
+                SMD_REFERER,
+              );
+              if (response.success && response.data) {
+                // Try to create a data URL from the response
+                const contentType = response.headers?.["content-type"] || "image/png";
+                let dataUrl: string;
+                try {
+                  // Try base64 first
+                  dataUrl = `data:${contentType};base64,${btoa(unescape(encodeURIComponent(response.data)))}`;
+                } catch {
+                  // Fall back to direct URL
+                  dataUrl = imgUrl;
+                }
+                setProductImages((prev) => ({ ...prev, [row.articleNumber]: dataUrl }));
+              }
+            } catch {
+              // Image fetch failed, fall back to direct URL
+            }
+          }
+        }
         const types = cachedTypes.get(row.articleNumber);
         if (types?.has("dfp") && types.has("kfp")) continue;
         if (extensionStatus !== "ready") {
@@ -914,7 +947,7 @@ function SMDLeveransCheckPage() {
     const scannedDfp = scannedDfpOf(next, kfpPerDfp);
     const write = (scanWriteQueues.current.get(key) ?? Promise.resolve())
       .then(async () => {
-        const { error: updateError, count } = await supabase
+        const { error: updateError, data: updateData } = await supabase
           .from("smd_leveranscheck_checks")
           .update({
             expected_dfp: pending.row.deliveredAmount ?? 0,
@@ -922,11 +955,12 @@ function SMDLeveransCheckPage() {
             scanned_kfp: next.kfp,
           })
           .eq("order_id", pending.orderId)
-          .eq("article_number", pending.row.articleNumber);
+          .eq("article_number", pending.row.articleNumber)
+          .select();
 
         if (updateError) throw updateError;
 
-        if (count === 0 || count === null) {
+        if (!updateData || updateData.length === 0) {
           const { error: insertError } = await supabase.from("smd_leveranscheck_checks").insert({
             order_id: pending.orderId,
             article_number: pending.row.articleNumber,
@@ -1103,11 +1137,16 @@ function SMDLeveransCheckPage() {
   const notDeliveredRows = allRows.filter((row) => row.notDelivered);
 
   const searchLower = searchQuery.toLowerCase();
-  const filteredDeliverable = deliverableRows.filter(
-    (row) =>
-      row.name.toLowerCase().includes(searchLower) ||
-      row.articleNumber.toLowerCase().includes(searchLower),
-  );
+  const filteredDeliverable = deliverableRows.filter((row) => {
+    if (!searchLower) return true;
+    if (row.name.toLowerCase().includes(searchLower)) return true;
+    if (row.articleNumber.toLowerCase().includes(searchLower)) return true;
+    // Search by EAN code
+    const eanCodes = Object.entries(productLookup)
+      .filter(([, match]) => match?.articleNumber === row.articleNumber)
+      .map(([code]) => code.toLowerCase());
+    return eanCodes.some((code) => code.includes(searchLower));
+  });
 
   const activeCards = filteredDeliverable.filter((row) => {
     const key = `${selectedOrder}-${row.articleNumber}`;
@@ -1473,7 +1512,7 @@ function SMDLeveransCheckPage() {
                 const hasEan = Object.values(productLookup).some(
                   (match) => match?.articleNumber === row.articleNumber,
                 );
-                const imageUrl = getProductImageUrl(row);
+                const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
 
                 return (
                   <div
@@ -1584,7 +1623,7 @@ function SMDLeveransCheckPage() {
                   const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
                   const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
                   const unitName = getUnitName(row);
-                  const imageUrl = getProductImageUrl(row);
+                  const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
 
                   return (
                     <div key={row.articleNumber} className="p-3 flex gap-3">
@@ -1653,7 +1692,7 @@ function SMDLeveransCheckPage() {
                     const key = `${selectedOrder}-${row.articleNumber}`;
                     const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
                     const unitName = getUnitName(row);
-                    const imageUrl = getProductImageUrl(row);
+                    const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
 
                     return (
                       <div key={row.articleNumber} className="p-3 flex gap-3">
