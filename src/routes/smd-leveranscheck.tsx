@@ -68,6 +68,7 @@ type SmdOrder = {
   externalOrderID: string;
   orderDate: string;
   orderStatus: string;
+  status: string;
   orderRows: SmdOrderRow[];
 };
 
@@ -167,6 +168,7 @@ function parseOrderHistory(response: string): SmdOrder[] {
       externalOrderID: toDisplayString(rawOrder.externalOrderID, rawOrder.orderId),
       orderDate: toDisplayString(rawOrder.orderDate),
       orderStatus: toDisplayString(rawOrder.orderStatus),
+      status: toDisplayString(rawOrder.status, rawOrder.orderStatus as string),
       orderRows,
     };
   });
@@ -690,29 +692,18 @@ function SMDLeveransCheckPage() {
       eans.push({ article_number: row.articleNumber, ean_type: "kfp", ean_code: kfpCode });
     }
     if (eans.length === 0) {
-      // Still try to extract image URL before throwing
-      const imgEl = document.querySelector(
-        "img.product-image, img.product__image, .product-info img, img[src*='/storage/']",
-      );
-      const imgSrc = imgEl?.getAttribute("src") || row.imageUrl;
-      if (imgSrc) {
-        try {
-          const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
-          setProductImages((prev) => ({ ...prev, [row.articleNumber]: imgUrl }));
-        } catch {
-          // ignore
-        }
-      }
       throw new Error(
         `SMD:s produktsida innehöll inga identifierbara EAN-koder för ${row.articleNumber}.`,
       );
     }
 
-    // Extract product image URL from the page
-    const imgEl = document.querySelector(
-      "img.product-image, img.product__image, .product-info img, img[src*='/storage/']",
-    );
-    const imgSrc = imgEl?.getAttribute("src") || row.imageUrl;
+    // Fetch the correct image from the product page: a PNG named after the article number
+    const allImgs = Array.from(document.querySelectorAll("img"));
+    const articleImg = allImgs.find((img) => {
+      const src = img.getAttribute("src") || "";
+      return src.includes(row.articleNumber) && src.toLowerCase().endsWith(".png");
+    });
+    const imgSrc = articleImg?.getAttribute("src") || row.imageUrl;
     if (imgSrc) {
       try {
         const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
@@ -1289,7 +1280,15 @@ function SMDLeveransCheckPage() {
 
           {savedOrdersFetchedAt && (
             <p role="status" className="text-sm text-coop-gray-600">
-              Den sparade orderlistan hämtades {savedOrdersFetchedAt}.
+              Den sparade orderlistan hämtades{" "}
+              {new Date(savedOrdersFetchedAt).toLocaleString("sv-SE", {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+              .
             </p>
           )}
 
@@ -1313,7 +1312,8 @@ function SMDLeveransCheckPage() {
                 <option value="">Välj en order</option>
                 {orderRows.map((order) => (
                   <option key={order.orderId} value={order.orderId}>
-                    {order.externalOrderID} — {order.orderStatus} ({order.orderDate})
+                    {order.externalOrderID} — {order.status} (
+                    {new Date(order.orderDate).toLocaleDateString("sv-SE")})
                   </option>
                 ))}
               </select>
@@ -1546,7 +1546,7 @@ function SMDLeveransCheckPage() {
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1">
                         <span className="text-xs font-medium text-coop-gray-600">Skannat:</span>
-                        <span className="text-sm font-semibold text-coop-gray-900">
+                        <span className="text-lg font-bold text-coop-gray-900">
                           {formatScanned(totals, row)}
                         </span>
                       </div>
@@ -1631,9 +1631,7 @@ function SMDLeveransCheckPage() {
                           <span className="font-medium text-emerald-900">{row.name}</span>
                           <span className="text-xs text-emerald-800">{row.articleNumber}</span>
                         </div>
-                        <p className="text-xs text-emerald-800">
-                          {formatScanned(totals, row)} · klart
-                        </p>
+                        <p className="text-xs text-emerald-800">{formatScanned(totals, row)}</p>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
