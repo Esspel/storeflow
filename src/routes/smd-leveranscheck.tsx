@@ -714,9 +714,14 @@ function SMDLeveransCheckPage() {
       }
     }
 
+    // Save image URL alongside EANs
+    const eansWithImage = eans.map((e) => ({
+      ...e,
+      image_url: imgSrc ? new URL(imgSrc, "https://www.smdlogistics.se").toString() : null,
+    }));
     const { error } = await supabase
       .from("smd_leveranscheck_ean_cache")
-      .upsert(eans, { onConflict: "article_number,ean_type" });
+      .upsert(eansWithImage, { onConflict: "article_number,ean_type" });
     if (error) throw error;
     return eans;
   };
@@ -756,7 +761,10 @@ function SMDLeveransCheckPage() {
 
       const lookup: Record<string, EanMatch | null> = {};
       const cachedTypes = new Map<string, Set<string>>();
-      for (const cached of (cacheResult.data ?? []) as EanCacheRow[]) {
+      const cachedImages: Record<string, string> = {};
+      for (const cached of (cacheResult.data ?? []) as (EanCacheRow & {
+        image_url?: string | null;
+      })[]) {
         if (cached.ean_type !== "dfp" && cached.ean_type !== "kfp") continue;
         addEanMatch(lookup, cached.ean_code, {
           articleNumber: cached.article_number,
@@ -765,6 +773,13 @@ function SMDLeveransCheckPage() {
         const types = cachedTypes.get(cached.article_number) ?? new Set<string>();
         types.add(cached.ean_type);
         cachedTypes.set(cached.article_number, types);
+        if (cached.image_url && !cachedImages[cached.article_number]) {
+          cachedImages[cached.article_number] = cached.image_url;
+        }
+      }
+      // Load cached images into state
+      if (Object.keys(cachedImages).length > 0) {
+        setProductImages((prev) => ({ ...prev, ...cachedImages }));
       }
 
       const restored: Record<string, ScanTotals> = {};
@@ -783,7 +798,11 @@ function SMDLeveransCheckPage() {
       for (const row of uniqueRows.values()) {
         const types = cachedTypes.get(row.articleNumber);
         // Always fetch product page to extract image URL if not already cached
-        if (extensionStatus === "ready" && !productImages[row.articleNumber]) {
+        if (
+          extensionStatus === "ready" &&
+          !productImages[row.articleNumber] &&
+          !cachedImages[row.articleNumber]
+        ) {
           try {
             const fetchedEans = await fetchEansFromProduct(row);
             // Only add EANs if not already cached
@@ -1152,7 +1171,14 @@ function SMDLeveransCheckPage() {
     return isCompleted(row, totals);
   }).length;
 
-  const discrepancyRows = deliverableRows
+  const discrepancyRows = [
+    ...deliverableRows,
+    ...notDeliveredRows.filter((row) => {
+      const key = `${selectedOrder}-${row.articleNumber}`;
+      const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+      return totals.dfp > 0 || totals.kfp > 0;
+    }),
+  ]
     .flatMap((row) => {
       const key = `${selectedOrder}-${row.articleNumber}`;
       const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
@@ -1160,7 +1186,9 @@ function SMDLeveransCheckPage() {
       const scannedDfp = scannedDfpOf(totals, kfpPerDfp);
       const expected = row.deliveredAmount;
       const issues: string[] = [];
-      if (expected === null) {
+      if (row.notDelivered) {
+        issues.push("Ej levererad enligt SMD men skannad");
+      } else if (expected === null) {
         issues.push("Kvantitet saknas i SMD");
       } else if (scannedDfp < expected) {
         issues.push(`Saknas ${(expected - scannedDfp).toFixed(2)} ${getUnitName(row)}`);
@@ -1220,11 +1248,7 @@ function SMDLeveransCheckPage() {
         <section className="space-y-5">
           <div>
             <h2 className="text-xl font-bold">Steg 1: Hämta och välj order</h2>
-            <p className="mb-3 text-sm text-coop-gray-600">
-              Hämta första sidan från SMD och välj sedan ordern som ska kontrolleras. Du kan hämta
-              fler sidor vid behov. Orderlistan sparas för {activeStore.name} så att kontrollen kan
-              fortsätta på en handdator.
-            </p>
+
             {extensionStatus === "ready" && (
               <p className="mb-3 text-sm text-coop-gray-600">
                 Om du ska fortsätta på en handdator: välj ordern och gå vidare här på datorn först.
@@ -1252,7 +1276,7 @@ function SMDLeveransCheckPage() {
               type="button"
               onClick={() => void fetchOrderHistory()}
               disabled={fetchingData || extensionStatus !== "ready" || !activeStoreId}
-              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+              className="hidden md:inline-block rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {fetchingData
                 ? "Hämtar order …"
@@ -1267,7 +1291,7 @@ function SMDLeveransCheckPage() {
                 disabled={
                   fetchingData || extensionStatus !== "ready" || orderRowsStoreId !== activeStoreId
                 }
-                className="ml-2 rounded-md border border-coop-gray-300 px-4 py-2 transition-colors hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+                className="hidden md:inline-block ml-2 rounded-md border border-coop-gray-300 px-4 py-2 transition-colors hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {fetchingData ? "Hämtar order …" : `Hämta nästa sida (${orderPageIndex + 1})`}
               </button>
@@ -1322,7 +1346,7 @@ function SMDLeveransCheckPage() {
                 type="button"
                 onClick={() => void prepareOrder()}
                 disabled={!selectedOrder || preparingOrder}
-                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="hidden md:inline-block rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {preparingOrder ? "Förbereder order …" : "Nästa: kontrollera leveransen"}
               </button>
@@ -1338,16 +1362,25 @@ function SMDLeveransCheckPage() {
                 Sammanfattning för order {activeOrder?.externalOrderID ?? selectedOrder}.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setStep(2);
-                setSearchQuery("");
-              }}
-              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
-            >
-              Fortsätt skanna
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(2);
+                  setSearchQuery("");
+                }}
+                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
+              >
+                Fortsätt skanna
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+              >
+                Gå till startsidan
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
@@ -1410,13 +1443,7 @@ function SMDLeveransCheckPage() {
               >
                 Tillbaka till steg 1
               </button>
-              <button
-                type="button"
-                onClick={openHistory}
-                className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
-              >
-                Visa tidigare kontroller
-              </button>
+
               {allDeliverableCompleted && deliverableRows.length > 0 ? (
                 <button
                   type="button"
@@ -1482,12 +1509,8 @@ function SMDLeveransCheckPage() {
             />
           </div>
 
-          <div className="flex items-center gap-3 rounded-md border border-coop-gray-300 p-3">
+          <div className="flex items-center gap-3">
             <BarcodeScanButton onScan={handleScan} />
-            <p className="text-sm text-coop-gray-600">
-              Skanna streckkoden. KFP ger val mellan lös KFP och hel förpackning. Använd + / − på
-              varje kort för att justera.
-            </p>
           </div>
 
           {/* Active cards */}
@@ -1513,7 +1536,7 @@ function SMDLeveransCheckPage() {
                         <img
                           src={imageUrl}
                           alt={row.name}
-                          className="shrink-0 rounded-lg w-16 h-16 object-cover border border-coop-gray-200"
+                          className="shrink-0 rounded-lg w-16 h-16 object-contain border border-coop-gray-200 bg-white"
                           onError={(e) => {
                             const target = e.currentTarget;
                             target.style.display = "none";
@@ -1601,9 +1624,6 @@ function SMDLeveransCheckPage() {
                 <ChevronDown className="h-4 w-4 shrink-0" />
               )}
               Färdiga ({completedCards.length})
-              <span className="ml-auto text-xs text-coop-gray-400">
-                {completedCards.length > 0 ? "Kan justeras" : ""}
-              </span>
             </button>
             {completedExpanded && (
               <div className="divide-y border-t border-coop-gray-200">
@@ -1620,7 +1640,7 @@ function SMDLeveransCheckPage() {
                         <img
                           src={imageUrl}
                           alt={row.name}
-                          className="shrink-0 rounded-lg w-12 h-12 object-cover border border-coop-gray-200"
+                          className="shrink-0 rounded-lg w-12 h-12 object-contain border border-coop-gray-200 bg-white"
                         />
                       ) : (
                         <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-400 text-xs">
@@ -1657,6 +1677,17 @@ function SMDLeveransCheckPage() {
             )}
           </div>
 
+          {/* Floating Klar button for mobile */}
+          {allDeliverableCompleted && deliverableRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="fixed bottom-20 right-4 z-20 rounded-full bg-green-600 px-6 py-3 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
+            >
+              Klar
+            </button>
+          )}
+
           {/* Ej levererat enligt SMD section */}
           {notDeliveredRows.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 overflow-hidden shadow-sm">
@@ -1687,7 +1718,7 @@ function SMDLeveransCheckPage() {
                           <img
                             src={imageUrl}
                             alt={row.name}
-                            className="shrink-0 rounded-lg w-12 h-12 object-cover border border-amber-200"
+                            className="shrink-0 rounded-lg w-12 h-12 object-contain border border-amber-200 bg-white"
                           />
                         ) : (
                           <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-amber-200 bg-amber-100 text-amber-400 text-xs">
