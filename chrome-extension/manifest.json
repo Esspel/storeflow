@@ -6,6 +6,7 @@
   "permissions": [
     "cookies"
   ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwwhFPJGWyPwx9tKSbp8EPiBOcxQuU899UbBbaD+/0RyS2N1F1kCqyxWpsSCaH5k8JVO2LPWkbge5Mvug91/UY3xemTqTyd8jiMTgB7SfPVi65GjpstU1C6Rp76uMBMbnlTy/vlknHRjPa1qeq9QWG89dIsAPov1gelWVzugXWEZrkuRSGCUTobij3nk/rlcS4RiIA/veick5wfsXnxm14TWoLbnOqU7FcbLkj/E/3jrBWJl+K2uKXuEOHGnz1TlnxmypDX1ecsrvxbpcDpLdS+IMFNJOPWuCE/kE3axPe7Vo11gU9r4I1O36qp5JTx+nM8Jybxl21haxwe+t++5s1QIDAQAB",
   "host_permissions": [
     "http://s4r.sap.coop.se/*",
     "https://s4r.sap.coop.se/*",

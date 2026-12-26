@@ -4,7 +4,7 @@ import { BarcodeScanButton } from "@/components/barcode-scan-button";
 import { useBarcodeContext } from "@/lib/barcode-context";
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
-import { checkExtensionInstalled } from "@/lib/sap-proxy";
+import { checkExtensionInstalled, retryFetchViaProxy } from "@/lib/sap-proxy";
 
 export const Route = createFileRoute("/smd-leveranscheck")({
   component: SMDLeveransCheckPage,
@@ -43,6 +43,7 @@ function SMDLeveransCheckPage() {
   const [fetchingData, setFetchingData] = useState(false);
   const [extensionInstalled, setExtensionInstalled] = useState(false);
   const [orderFetched, setOrderFetched] = useState(false);
+  const [dateFilter, setDateFilter] = useState<string>(new Date().toISOString().slice(0, 10));
 
   // Check if Chrome extension is installed
   useEffect(() => {
@@ -80,26 +81,14 @@ function SMDLeveransCheckPage() {
 
     setFetchingData(true);
     try {
-      const response = await fetch(
-        "https://www.smdlogistics.se/api/order?pageIndex=1&showMyOrders=false&pageSize=10&customerNumber=&fromDate=&toDate=&sortDescending=true",
-        {
-          method: "GET",
-          headers: {
-            accept: "*/*",
-            "accept-language": "sv,en;q=0.9,en-GB;q=0.8,en-US;q=0.7,sv-SE;q=0.6",
-            "litium-request-context": JSON.stringify({
-              channelSystemId: "91771005-1c99-4ff6-b5ee-3a2beae0b188",
-              currentPageSystemId: "a897fc53-0c68-42a7-a520-bf4fb322605b",
-            }),
-            priority: "u=1, i",
-          },
-          credentials: "include",
-        },
+      // Standard: dagens datum, men användaren kan välja annan dag i fältet ovanför
+      const proxyResponse = await retryFetchViaProxy(
+        `https://www.smdlogistics.se/api/order?pageIndex=1&showMyOrders=false&pageSize=10&customerNumber=&fromDate=${dateFilter}&toDate=&sortDescending=true`,
+        "GET",
+        {},
       );
-
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-      const data = await response.json();
+      if (!proxyResponse.success) throw new Error(proxyResponse.error || "Okänt fel");
+      const data = JSON.parse(proxyResponse.data ?? "{}") as { orders?: SmdOrder[] };
       setOrderRows(data.orders ?? []);
       setOrderFetched(true);
     } catch (error) {
@@ -113,21 +102,9 @@ function SMDLeveransCheckPage() {
   const fetchEANFromProduct = async (href: string, articleNumber: string) => {
     try {
       const fullUrl = `https://www.smdlogistics.se${href}`;
-      const response = await fetch(fullUrl, {
-        method: "GET",
-        headers: {
-          accept:
-            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-          "accept-language": "sv,en;q=0.9,en-GB;q=0.8,en-US;q=0.7,sv-SE;q=0.6",
-          priority: "u=0, i",
-          "upgrade-insecure-requests": "1",
-        },
-        credentials: "include",
-      });
-
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-      const html = await response.text();
+      const proxyResponse = await retryFetchViaProxy(fullUrl, "GET", {});
+      if (!proxyResponse.success) throw new Error(proxyResponse.error || "Okänt fel");
+      const html = proxyResponse.data ?? "";
       const parser = new DOMParser();
       const doc = parser.parseFromString(html, "text/html");
 
@@ -244,11 +221,6 @@ function SMDLeveransCheckPage() {
     }
   };
 
-  // Initial hämta
-  useEffect(() => {
-    if (extensionInstalled) fetchOrderHistory();
-  }, [extensionInstalled]);
-
   if (!extensionInstalled) {
     return (
       <div className="max-w-4xl mx-auto px-5 py-8 text-center py-20">
@@ -261,7 +233,7 @@ function SMDLeveransCheckPage() {
         </div>
         <button
           onClick={() => navigate({ to: "/" })}
-          className="mt-4 bg-coop-orange-500 text-white px-4 py-2 rounded-md hover:bg-coop-orange-600 transition-colors"
+          className="mt-4 bg-coop-gron-500 text-white px-4 py-2 rounded-md hover:bg-coop-gron-600 transition-colors"
         >
           Till startsidan
         </button>
@@ -291,15 +263,27 @@ function SMDLeveransCheckPage() {
       {!orderFetched ? (
         <>
           <div className="mb-6 text-sm text-coop-gray-600">
-            Orderhistorik från SMD har ännu inte hämtats idag. Klicka på "Hämta" för att hämta
-            dagens order via SMD:s API.
+            Orderhistorik från SMD har ännu inte hämtats idag. Klicka på "Hämta" för att hämta order
+            via SMD:s API.
           </div>
           <div className="mb-6">
+            <div className="mb-4">
+              <label htmlFor="smd-date" className="block text-sm font-medium mb-1">
+                Datum
+              </label>
+              <input
+                id="smd-date"
+                type="date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="border border-coop-gray-300 rounded-md px-3 py-2 text-sm"
+              />
+            </div>
             <button
               onClick={fetchOrderHistory}
-              className="bg-coop-orange-500 text-white px-4 py-2 rounded-md hover:bg-coop-orange-600 transition-colors"
+              className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition-colors"
             >
-              Hämta dagens SMD-order
+              Hämta SMD-order
             </button>
           </div>
         </>
@@ -314,7 +298,7 @@ function SMDLeveransCheckPage() {
             </p>
             <button
               onClick={() => navigate({ to: "/smd-leveranscheck" })}
-              className="bg-coop-orange-500 text-white px-4 py-2 rounded-md hover:bg-coop-orange-600 transition-colors"
+              className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition-colors"
             >
               Nästa – starta leveranskontroll
             </button>
@@ -423,7 +407,7 @@ function SMDLeveransCheckPage() {
                     </p>
                     <button
                       onClick={() => openCameraScanner()}
-                      className="mt-2 bg-coop-orange-500 text-white px-4 py-2 rounded-md hover:bg-coop-orange-600 transition-colors"
+                      className="mt-2 bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition-colors"
                     >
                       Öppna kamera
                     </button>
