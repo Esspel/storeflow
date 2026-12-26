@@ -27,57 +27,57 @@ Retail store management application (retail management / butikshantering) byggd 
 
 ### Routes (`src/routes/`)
 
-| Route | Funktion |
-|---|---|
-| `__root.tsx` | Rot-layout, app-shell, global navigation |
-| `index.tsx` | Startsida / Dashboard |
-| `login.tsx` | Inloggning (autentisering) |
-| `ersattningcheck.tsx` | Ersättningskontroll — artikelmatchning mot SAP (`sap_article_id`, `bnr`), import av leveransnoter |
-| `avvikelser.tsx` | Avvikelser / avvikelseregister |
-| `belastning.tsx` | Belastningsstatistik och periodval |
-| `butiksregister.tsx` | Butiksregister / store register |
-| `kundonskemal.tsx` | Kundönskemål / customer requests |
-| `kundrunda.tsx` | Kundrunda / customer rounds |
-| `rapporter.tsx` | Rapporter och statistik |
-| `schema.tsx` | Schema / planeringsvy |
-| `uppgifter.tsx` | Uppgifter / tasks |
-| `personal.tsx` | Personalhantering |
-| `gdpr.tsx` | GDPR-export och datahantering |
-| `anvandningsvillkor.tsx` | Användningsvillkor |
-| `integritetspolicy.tsx` | Integritetspolicy |
-| `licens.tsx` | Licensinformation |
-| `installningar.tsx` | Inställningar |
-| `testpanel.tsx` | Testpanel / utvecklingsverktyg |
+| Route                    | Funktion                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| `__root.tsx`             | Rot-layout, app-shell, global navigation                                                          |
+| `index.tsx`              | Startsida / Dashboard                                                                             |
+| `login.tsx`              | Inloggning (autentisering)                                                                        |
+| `ersattningcheck.tsx`    | Ersättningskontroll — artikelmatchning mot SAP (`sap_article_id`, `bnr`), import av leveransnoter |
+| `avvikelser.tsx`         | Avvikelser / avvikelseregister                                                                    |
+| `belastning.tsx`         | Belastningsstatistik och periodval                                                                |
+| `butiksregister.tsx`     | Butiksregister / store register                                                                   |
+| `kundonskemal.tsx`       | Kundönskemål / customer requests                                                                  |
+| `kundrunda.tsx`          | Kundrunda / customer rounds                                                                       |
+| `rapporter.tsx`          | Rapporter och statistik                                                                           |
+| `schema.tsx`             | Schema / planeringsvy                                                                             |
+| `uppgifter.tsx`          | Uppgifter / tasks                                                                                 |
+| `personal.tsx`           | Personalhantering                                                                                 |
+| `gdpr.tsx`               | GDPR-export och datahantering                                                                     |
+| `anvandningsvillkor.tsx` | Användningsvillkor                                                                                |
+| `integritetspolicy.tsx`  | Integritetspolicy                                                                                 |
+| `licens.tsx`             | Licensinformation                                                                                 |
+| `installningar.tsx`      | Inställningar                                                                                     |
+| `testpanel.tsx`          | Testpanel / utvecklingsverktyg                                                                    |
 
 ### Lib (`src/lib/`) — kärnlogik
 
-| Modul | Funktion |
-|---|---|
-| `auth.ts` | Autentiseringslogik (login, session, token) |
-| `auth-context.tsx` | React-context för auth-tillstånd |
-| `supabase.ts` | Supabase-klientkonfiguration |
-| `sap-proxy.ts` | SAP-proxy för artikeldata — retry-logik (`retryFetchViaProxy`), väntar på Chrome Extension, normaliserar runtime-fel |
-| `barcode-context.tsx` | Streckkodsavläsning (Zxing, jsQR) |
-| `csv.ts` | CSV-export/import — BOM + semikolon + quote-escape + formulainjektionsskydd |
-| `excel-parser.ts` | Excel-datum och parsning |
-| `excel-date.ts` | Datumkonvertering för Excel |
-| `shelfLife.ts` | Hållbarhet / shelf-life-beräkningar (`product_shelf_life`) |
-| `products.ts` | Produktdata och katalog |
-| `coop-products.ts` | COOP-produktmatchning |
-| `productCatalogRisk.ts` | Riskanalys för produktkatalog |
-| `query-config.ts` | TanStack Query-konfiguration |
-| `offline-queue.ts` | Offline-kö för synkronisering |
-| `secure-storage.ts` | Säker lagring av känslig data |
-| `error-capture.ts` | Felhantering och loggning |
-| `error-page.ts` | Fel-sida / error boundary |
-| `font.ts` | Typografi och font-nyttjande |
-| `haptic.ts` | Haptisk feedback |
-| `task-utils.ts` | Uppgiftsverktyg |
-| `text-utils.ts` | Textbearbetning |
-| `swedish-holidays.ts` | Svenska helgdagar |
-| `time-simulation.ts` | Tidssimulering / testverktyg |
-| `utils.ts` | Allmänna Hjälpfunktioner |
-| `guard-no-rest.ts` | Skydd mot REST-anrop (kontrollerar att endast Supabase SDK används) |
+| Modul                   | Funktion                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `auth.ts`               | Autentiseringslogik (login, session, token)                                                                          |
+| `auth-context.tsx`      | React-context för auth-tillstånd                                                                                     |
+| `supabase.ts`           | Supabase-klientkonfiguration                                                                                         |
+| `sap-proxy.ts`          | SAP-proxy för artikeldata — retry-logik (`retryFetchViaProxy`), väntar på Chrome Extension, normaliserar runtime-fel |
+| `barcode-context.tsx`   | Streckkodsavläsning (Zxing, jsQR)                                                                                    |
+| `csv.ts`                | CSV-export/import — BOM + semikolon + quote-escape + formulainjektionsskydd                                          |
+| `excel-parser.ts`       | Excel-datum och parsning                                                                                             |
+| `excel-date.ts`         | Datumkonvertering för Excel                                                                                          |
+| `shelfLife.ts`          | Hållbarhet / shelf-life-beräkningar (`product_shelf_life`)                                                           |
+| `products.ts`           | Produktdata och katalog                                                                                              |
+| `coop-products.ts`      | COOP-produktmatchning                                                                                                |
+| `productCatalogRisk.ts` | Riskanalys för produktkatalog                                                                                        |
+| `query-config.ts`       | TanStack Query-konfiguration                                                                                         |
+| `offline-queue.ts`      | Offline-kö för synkronisering                                                                                        |
+| `secure-storage.ts`     | Säker lagring av känslig data                                                                                        |
+| `error-capture.ts`      | Felhantering och loggning                                                                                            |
+| `error-page.ts`         | Fel-sida / error boundary                                                                                            |
+| `font.ts`               | Typografi och font-nyttjande                                                                                         |
+| `haptic.ts`             | Haptisk feedback                                                                                                     |
+| `task-utils.ts`         | Uppgiftsverktyg                                                                                                      |
+| `text-utils.ts`         | Textbearbetning                                                                                                      |
+| `swedish-holidays.ts`   | Svenska helgdagar                                                                                                    |
+| `time-simulation.ts`    | Tidssimulering / testverktyg                                                                                         |
+| `utils.ts`              | Allmänna Hjälpfunktioner                                                                                             |
+| `guard-no-rest.ts`      | Skydd mot REST-anrop (kontrollerar att endast Supabase SDK används)                                                  |
 
 ### Komponenter (`src/components/`)
 
@@ -139,4 +139,5 @@ npx supabase gen types typescript
 - Aldrig modifiera redan applicerad migration; skapa ny istället
 
 ---
-*Projektinstruktioner (CLAUDE.md) och domän-dokumentation (CONTEXT.md) finns i repo-root.*
+
+_Projektinstruktioner (CLAUDE.md) och domän-dokumentation (CONTEXT.md) finns i repo-root._

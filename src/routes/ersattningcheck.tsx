@@ -959,13 +959,7 @@ function ErstatningsCheckPage() {
     const filtered = shelfLifeRecords.filter((record) => {
       if (record.sap_data_missing === true) return false;
       if (!record.arrival_date || !record.expiry_date) return false;
-      if (
-        !shouldIncludeInReplacement(
-          record,
-          storeSpecificReclamations,
-          activeStore?.id,
-        )
-      ) {
+      if (!shouldIncludeInReplacement(record, storeSpecificReclamations, activeStore?.id)) {
         return false;
       }
       const arrivalMs = new Date(record.arrival_date).getTime();
@@ -982,7 +976,14 @@ function ErstatningsCheckPage() {
       const zoneB = getMappedFlow(categoryMappings, b.category).toLowerCase();
       return zoneA.localeCompare(zoneB);
     });
-  }, [shelfLifeRecords, reclamations, storeSpecificReclamations, activeStore?.id, now, categoryMappings]);
+  }, [
+    shelfLifeRecords,
+    reclamations,
+    storeSpecificReclamations,
+    activeStore?.id,
+    now,
+    categoryMappings,
+  ]);
   const hasImportedDeliveries = deliveryStatistics.length > 0;
 
   // Dashboard records: only articles with actual delivery data that can be assessed

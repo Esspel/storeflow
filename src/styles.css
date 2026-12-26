@@ -11,15 +11,20 @@
   --touch-target-width: 44px;
   --touch-target-height-sm: 40px;
 }
-button, [role="button"], a {
+button,
+[role="button"],
+a {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-input, select, textarea {
+input,
+select,
+textarea {
   font-size: 16px;
   touch-action: manipulation;
 }
-[role="button"], .touch-target {
+[role="button"],
+.touch-target {
   min-height: var(--touch-target-height);
   min-width: var(--touch-target-width);
 }
@@ -67,8 +72,8 @@ input, select, textarea {
 /* ── GRUNDPALETT ─────────────────────────────── */
 :root {
   /* Coop-färger (exakta namn) */
-  --coop-gron: #008A14;
-  --coop-accent: #8EF54F;
+  --coop-gron: #008a14;
+  --coop-accent: #8ef54f;
   --coop-vit: #ffffff;
   --coop-svart: #38332e;
   --coop-morkgron: #003d09;
@@ -289,8 +294,11 @@ input, select, textarea {
 }
 
 /* ── GLOBALT TYPSnitt — Coop Sans är ENDAST typsnitt ─── */
-html, body {
-  font-family: var(--cds-semantic-typography-body-font-family), 'Coop Sans Variable', 'Coop Sans', system-ui, sans-serif !important;
+html,
+body {
+  font-family:
+    var(--cds-semantic-typography-body-font-family), "Coop Sans Variable", "Coop Sans", system-ui,
+    sans-serif !important;
   font-weight: 400; /* Regular */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -301,7 +309,9 @@ html, body {
 .font-serif,
 .font-mono,
 .font-mono * {
-  font-family: var(--cds-semantic-typography-body-font-family), 'Coop Sans Variable', 'Coop Sans', system-ui, sans-serif !important;
+  font-family:
+    var(--cds-semantic-typography-body-font-family), "Coop Sans Variable", "Coop Sans", system-ui,
+    sans-serif !important;
   font-weight: 400;
 }
 
@@ -309,20 +319,26 @@ html, body {
 .coop-font-price-num,
 .coop-font-price-num-sm,
 .coop-font-price-num-lg {
-  font-family: var(--cds-semantic-typography-pricing-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif !important;
+  font-family:
+    var(--cds-semantic-typography-pricing-font-family), "Coop Sans Variable", "Coop Sans",
+    sans-serif !important;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum';
+  font-feature-settings: "tnum";
 }
 .coop-font-marker,
 .coop-font-marker-strong {
-  font-family: var(--cds-semantic-typography-accent-font-family), 'Coop Marker', 'Coop Sans', cursive, sans-serif !important;
+  font-family:
+    var(--cds-semantic-typography-accent-font-family), "Coop Marker", "Coop Sans", cursive,
+    sans-serif !important;
 }
 
 /* Mono för kod/ID — använd Coop Sans Regular med tabular-nums istället */
 .font-mono,
 .font-mono span,
 .font-mono * {
-  font-family: var(--cds-semantic-typography-body-font-family), 'Coop Sans Variable', 'Coop Sans', system-ui, sans-serif !important;
+  font-family:
+    var(--cds-semantic-typography-body-font-family), "Coop Sans Variable", "Coop Sans", system-ui,
+    sans-serif !important;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
@@ -355,7 +371,9 @@ html, body {
 }
 
 .coop-font-display {
-  font-family: var(--cds-semantic-typography-display-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif;
+  font-family:
+    var(--cds-semantic-typography-display-font-family), "Coop Sans Variable", "Coop Sans",
+    sans-serif;
   font-weight: var(--cds-semantic-typography-display-font-weight-bold);
   font-size: var(--cds-semantic-typography-display-font-size-lg);
   line-height: var(--cds-semantic-typography-display-line-height-lg);
@@ -363,7 +381,8 @@ html, body {
 }
 
 .coop-font-heading {
-  font-family: var(--cds-semantic-typography-header-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif;
+  font-family:
+    var(--cds-semantic-typography-header-font-family), "Coop Sans Variable", "Coop Sans", sans-serif;
   font-weight: var(--cds-semantic-typography-header-font-weight-bold);
   font-size: var(--cds-semantic-typography-header-font-size-md);
   line-height: var(--cds-semantic-typography-header-line-height-md);
@@ -371,7 +390,8 @@ html, body {
 }
 
 .coop-font-heading-sm {
-  font-family: var(--cds-semantic-typography-header-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif;
+  font-family:
+    var(--cds-semantic-typography-header-font-family), "Coop Sans Variable", "Coop Sans", sans-serif;
   font-weight: var(--cds-semantic-typography-header-font-weight-bold);
   font-size: var(--cds-semantic-typography-header-font-size-sm);
   line-height: var(--cds-semantic-typography-header-line-height-sm);
@@ -379,7 +399,8 @@ html, body {
 }
 
 .coop-font-emphasis {
-  font-family: var(--cds-semantic-typography-intro-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif;
+  font-family:
+    var(--cds-semantic-typography-intro-font-family), "Coop Sans Variable", "Coop Sans", sans-serif;
   font-weight: var(--cds-semantic-typography-intro-font-weight-regular);
   font-size: var(--cds-semantic-typography-intro-font-size-md);
   line-height: var(--cds-semantic-typography-intro-line-height-md);
@@ -387,7 +408,8 @@ html, body {
 }
 
 .coop-font-body {
-  font-family: var(--cds-semantic-typography-body-font-family), 'Coop Sans Variable', 'Coop Sans', sans-serif;
+  font-family:
+    var(--cds-semantic-typography-body-font-family), "Coop Sans Variable", "Coop Sans", sans-serif;
   font-weight: var(--cds-semantic-typography-body-font-weight-regular);
   font-size: var(--cds-semantic-typography-body-font-size-md);
   line-height: var(--cds-semantic-typography-body-line-height-md);
@@ -395,7 +417,9 @@ html, body {
 }
 
 .coop-font-marker {
-  font-family: var(--cds-semantic-typography-accent-font-family), 'Coop Marker', 'Coop Sans', cursive, sans-serif;
+  font-family:
+    var(--cds-semantic-typography-accent-font-family), "Coop Marker", "Coop Sans", cursive,
+    sans-serif;
   font-weight: var(--cds-semantic-typography-accent-font-weight-regular);
   font-size: var(--cds-semantic-typography-accent-font-size-md);
   line-height: var(--cds-semantic-typography-accent-line-height-md);
@@ -403,7 +427,9 @@ html, body {
 }
 
 .coop-font-marker-strong {
-  font-family: var(--cds-semantic-typography-accent-font-family), 'Coop Marker', 'Coop Sans', cursive, sans-serif;
+  font-family:
+    var(--cds-semantic-typography-accent-font-family), "Coop Marker", "Coop Sans", cursive,
+    sans-serif;
   font-weight: var(--cds-semantic-typography-accent-font-weight-regular);
   font-size: var(--cds-semantic-typography-accent-font-size-lg);
   line-height: var(--cds-semantic-typography-accent-line-height-lg);
@@ -442,126 +468,328 @@ html, body {
 
 /* ── COOP-FÄRGER SOM BAKGRUNDSKLASSER ──────── */
 /* Grön */
-.bg-coop-gron { background-color: var(--coop-gron-600); }
-.bg-coop-gron-100 { background-color: var(--coop-gron-100); }
-.bg-coop-gron-200 { background-color: var(--coop-gron-200); }
-.bg-coop-gron-300 { background-color: var(--coop-gron-300); }
-.bg-coop-gron-400 { background-color: var(--coop-gron-400); }
-.bg-coop-gron-500 { background-color: var(--coop-gron-500); }
-.bg-coop-gron-600 { background-color: var(--coop-gron-600); }
-.bg-coop-gron-700 { background-color: var(--coop-gron-700); }
-.bg-coop-gron-800 { background-color: var(--coop-gron-800); }
-.bg-coop-gron-900 { background-color: var(--coop-gron-900); }
-.bg-coop-gron-1000 { background-color: var(--coop-gron-1000); }
+.bg-coop-gron {
+  background-color: var(--coop-gron-600);
+}
+.bg-coop-gron-100 {
+  background-color: var(--coop-gron-100);
+}
+.bg-coop-gron-200 {
+  background-color: var(--coop-gron-200);
+}
+.bg-coop-gron-300 {
+  background-color: var(--coop-gron-300);
+}
+.bg-coop-gron-400 {
+  background-color: var(--coop-gron-400);
+}
+.bg-coop-gron-500 {
+  background-color: var(--coop-gron-500);
+}
+.bg-coop-gron-600 {
+  background-color: var(--coop-gron-600);
+}
+.bg-coop-gron-700 {
+  background-color: var(--coop-gron-700);
+}
+.bg-coop-gron-800 {
+  background-color: var(--coop-gron-800);
+}
+.bg-coop-gron-900 {
+  background-color: var(--coop-gron-900);
+}
+.bg-coop-gron-1000 {
+  background-color: var(--coop-gron-1000);
+}
 
 /* Grå */
-.bg-coop-gray { background-color: var(--coop-gray-1000); }
-.bg-coop-gray-100 { background-color: var(--coop-gray-100); }
-.bg-coop-gray-200 { background-color: var(--coop-gray-200); }
-.bg-coop-gray-300 { background-color: var(--coop-gray-300); }
-.bg-coop-gray-400 { background-color: var(--coop-gray-400); }
-.bg-coop-gray-500 { background-color: var(--coop-gray-500); }
-.bg-coop-gray-600 { background-color: var(--coop-gray-600); }
-.bg-coop-gray-700 { background-color: var(--coop-gray-700); }
-.bg-coop-gray-800 { background-color: var(--coop-gray-800); }
-.bg-coop-gray-900 { background-color: var(--coop-gray-900); }
-.bg-coop-gray-1000 { background-color: var(--coop-gray-1000); }
+.bg-coop-gray {
+  background-color: var(--coop-gray-1000);
+}
+.bg-coop-gray-100 {
+  background-color: var(--coop-gray-100);
+}
+.bg-coop-gray-200 {
+  background-color: var(--coop-gray-200);
+}
+.bg-coop-gray-300 {
+  background-color: var(--coop-gray-300);
+}
+.bg-coop-gray-400 {
+  background-color: var(--coop-gray-400);
+}
+.bg-coop-gray-500 {
+  background-color: var(--coop-gray-500);
+}
+.bg-coop-gray-600 {
+  background-color: var(--coop-gray-600);
+}
+.bg-coop-gray-700 {
+  background-color: var(--coop-gray-700);
+}
+.bg-coop-gray-800 {
+  background-color: var(--coop-gray-800);
+}
+.bg-coop-gray-900 {
+  background-color: var(--coop-gray-900);
+}
+.bg-coop-gray-1000 {
+  background-color: var(--coop-gray-1000);
+}
 
 /* Beige */
-.bg-coop-beige-100 { background-color: var(--coop-beige-100); }
-.bg-coop-beige-200 { background-color: var(--coop-beige-200); }
-.bg-coop-beige-300 { background-color: var(--coop-beige-300); }
+.bg-coop-beige-100 {
+  background-color: var(--coop-beige-100);
+}
+.bg-coop-beige-200 {
+  background-color: var(--coop-beige-200);
+}
+.bg-coop-beige-300 {
+  background-color: var(--coop-beige-300);
+}
 
 /* Orange */
-.bg-coop-orange-100 { background-color: var(--coop-orange-100); }
-.bg-coop-orange-200 { background-color: var(--coop-orange-200); }
-.bg-coop-orange-300 { background-color: var(--coop-orange-300); }
-.bg-coop-orange-400 { background-color: var(--coop-orange-400); }
-.bg-coop-orange-500 { background-color: var(--coop-orange-500); }
-.bg-coop-orange-600 { background-color: var(--coop-orange-600); }
+.bg-coop-orange-100 {
+  background-color: var(--coop-orange-100);
+}
+.bg-coop-orange-200 {
+  background-color: var(--coop-orange-200);
+}
+.bg-coop-orange-300 {
+  background-color: var(--coop-orange-300);
+}
+.bg-coop-orange-400 {
+  background-color: var(--coop-orange-400);
+}
+.bg-coop-orange-500 {
+  background-color: var(--coop-orange-500);
+}
+.bg-coop-orange-600 {
+  background-color: var(--coop-orange-600);
+}
 
 /* Röd */
-.bg-coop-red { background-color: var(--coop-red-600); }
-.bg-coop-red-100 { background-color: var(--coop-red-100); }
-.bg-coop-red-200 { background-color: var(--coop-red-200); }
-.bg-coop-red-300 { background-color: var(--coop-red-300); }
-.bg-coop-red-400 { background-color: var(--coop-red-400); }
-.bg-coop-red-500 { background-color: var(--coop-red-500); }
-.bg-coop-red-600 { background-color: var(--coop-red-600); }
+.bg-coop-red {
+  background-color: var(--coop-red-600);
+}
+.bg-coop-red-100 {
+  background-color: var(--coop-red-100);
+}
+.bg-coop-red-200 {
+  background-color: var(--coop-red-200);
+}
+.bg-coop-red-300 {
+  background-color: var(--coop-red-300);
+}
+.bg-coop-red-400 {
+  background-color: var(--coop-red-400);
+}
+.bg-coop-red-500 {
+  background-color: var(--coop-red-500);
+}
+.bg-coop-red-600 {
+  background-color: var(--coop-red-600);
+}
 
 /* Blå */
-.bg-coop-blue-100 { background-color: var(--coop-blue-100); }
-.bg-coop-blue-200 { background-color: var(--coop-blue-200); }
-.bg-coop-blue-300 { background-color: var(--coop-blue-300); }
-.bg-coop-blue-400 { background-color: var(--coop-blue-400); }
-.bg-coop-blue-500 { background-color: var(--coop-blue-500); }
-.bg-coop-blue-600 { background-color: var(--coop-blue-600); }
+.bg-coop-blue-100 {
+  background-color: var(--coop-blue-100);
+}
+.bg-coop-blue-200 {
+  background-color: var(--coop-blue-200);
+}
+.bg-coop-blue-300 {
+  background-color: var(--coop-blue-300);
+}
+.bg-coop-blue-400 {
+  background-color: var(--coop-blue-400);
+}
+.bg-coop-blue-500 {
+  background-color: var(--coop-blue-500);
+}
+.bg-coop-blue-600 {
+  background-color: var(--coop-blue-600);
+}
 
 /* Gul */
-.bg-coop-yellow-100 { background-color: var(--coop-yellow-100); }
-.bg-coop-yellow-200 { background-color: var(--coop-yellow-200); }
-.bg-coop-yellow-300 { background-color: var(--coop-yellow-300); }
-.bg-coop-yellow-400 { background-color: var(--coop-yellow-400); }
-.bg-coop-yellow-500 { background-color: var(--coop-yellow-500); }
+.bg-coop-yellow-100 {
+  background-color: var(--coop-yellow-100);
+}
+.bg-coop-yellow-200 {
+  background-color: var(--coop-yellow-200);
+}
+.bg-coop-yellow-300 {
+  background-color: var(--coop-yellow-300);
+}
+.bg-coop-yellow-400 {
+  background-color: var(--coop-yellow-400);
+}
+.bg-coop-yellow-500 {
+  background-color: var(--coop-yellow-500);
+}
 
 /* Accent */
-.bg-coop-accent { background-color: var(--coop-accent); }
+.bg-coop-accent {
+  background-color: var(--coop-accent);
+}
 
 /* ── COOP-FÄRGER SOM TEXTKLASSER ───────────── */
-.text-coop-gron { color: var(--coop-gron-600); }
-.text-coop-gray { color: var(--coop-gray-1000); }
-.text-coop-gray-400 { color: var(--coop-gray-400); }
-.text-coop-gray-500 { color: var(--coop-gray-500); }
-.text-coop-gray-600 { color: var(--coop-gray-600); }
-.text-coop-gray-700 { color: var(--coop-gray-700); }
-.text-coop-gray-800 { color: var(--coop-gray-800); }
-.text-coop-gray-900 { color: var(--coop-gray-900); }
-.text-coop-accent { color: var(--coop-accent); }
-.text-coop-red { color: var(--coop-red-600); }
-.text-coop-orange { color: var(--coop-orange-500); }
+.text-coop-gron {
+  color: var(--coop-gron-600);
+}
+.text-coop-gray {
+  color: var(--coop-gray-1000);
+}
+.text-coop-gray-400 {
+  color: var(--coop-gray-400);
+}
+.text-coop-gray-500 {
+  color: var(--coop-gray-500);
+}
+.text-coop-gray-600 {
+  color: var(--coop-gray-600);
+}
+.text-coop-gray-700 {
+  color: var(--coop-gray-700);
+}
+.text-coop-gray-800 {
+  color: var(--coop-gray-800);
+}
+.text-coop-gray-900 {
+  color: var(--coop-gray-900);
+}
+.text-coop-accent {
+  color: var(--coop-accent);
+}
+.text-coop-red {
+  color: var(--coop-red-600);
+}
+.text-coop-orange {
+  color: var(--coop-orange-500);
+}
 
 /* ── COOP-FÄRGER SOM BORDERKLASSER ─────────── */
-.border-coop-gron { border-color: var(--coop-gron-600); }
-.border-coop-gray { border-color: var(--coop-gray-300); }
-.border-coop-gray-200 { border-color: var(--coop-gray-200); }
-.border-coop-gray-300 { border-color: var(--coop-gray-300); }
-.border-coop-gray-400 { border-color: var(--coop-gray-400); }
-.border-coop-red { border-color: var(--coop-red-600); }
-.border-coop-orange { border-color: var(--coop-orange-500); }
+.border-coop-gron {
+  border-color: var(--coop-gron-600);
+}
+.border-coop-gray {
+  border-color: var(--coop-gray-300);
+}
+.border-coop-gray-200 {
+  border-color: var(--coop-gray-200);
+}
+.border-coop-gray-300 {
+  border-color: var(--coop-gray-300);
+}
+.border-coop-gray-400 {
+  border-color: var(--coop-gray-400);
+}
+.border-coop-red {
+  border-color: var(--coop-red-600);
+}
+.border-coop-orange {
+  border-color: var(--coop-orange-500);
+}
 
 /* ── COOP-FÄRGER SOM TEXTKLASSER ───────────── */
-.text-coop-red-700 { color: var(--coop-red-700); }
-.text-coop-orange-700 { color: var(--coop-orange-700); }
-.text-coop-blue-700 { color: var(--coop-blue-700); }
-.text-coop-blue-300 { color: var(--coop-blue-300); }
-.text-coop-blue-400 { color: var(--coop-blue-400); }
-.text-coop-indigo { color: var(--coop-indigo-600); }
-.text-coop-indigo-500 { color: var(--coop-indigo-500); }
-.text-coop-indigo-600 { color: var(--coop-indigo-600); }
-.text-coop-purple-600 { color: var(--coop-purple-600); }
-.text-coop-purple-300 { color: var(--coop-purple-300); }
-.text-coop-yellow-700 { color: var(--coop-yellow-700); }
-.text-coop-gron-700 { color: var(--coop-gron-700); }
-.text-coop-gron-400 { color: var(--coop-gron-400); }
-.text-coop-morkgron { color: var(--coop-morkgron); }
+.text-coop-red-700 {
+  color: var(--coop-red-700);
+}
+.text-coop-orange-700 {
+  color: var(--coop-orange-700);
+}
+.text-coop-blue-700 {
+  color: var(--coop-blue-700);
+}
+.text-coop-blue-300 {
+  color: var(--coop-blue-300);
+}
+.text-coop-blue-400 {
+  color: var(--coop-blue-400);
+}
+.text-coop-indigo {
+  color: var(--coop-indigo-600);
+}
+.text-coop-indigo-500 {
+  color: var(--coop-indigo-500);
+}
+.text-coop-indigo-600 {
+  color: var(--coop-indigo-600);
+}
+.text-coop-purple-600 {
+  color: var(--coop-purple-600);
+}
+.text-coop-purple-300 {
+  color: var(--coop-purple-300);
+}
+.text-coop-yellow-700 {
+  color: var(--coop-yellow-700);
+}
+.text-coop-gron-700 {
+  color: var(--coop-gron-700);
+}
+.text-coop-gron-400 {
+  color: var(--coop-gron-400);
+}
+.text-coop-morkgron {
+  color: var(--coop-morkgron);
+}
 
 /* ── COOP-FÄRGER SOM BORDERKLASSER ─────────── */
-.border-coop-red { border-color: var(--coop-red-600); }
-.border-coop-red-700 { border-color: var(--coop-red-700); }
-.border-coop-orange { border-color: var(--coop-orange-500); }
-.border-coop-orange-700 { border-color: var(--coop-orange-700); }
-.border-coop-blue { border-color: var(--coop-blue-600); }
-.border-coop-blue-700 { border-color: var(--coop-blue-700); }
-.border-coop-blue-300 { border-color: var(--coop-blue-300); }
-.border-coop-blue-400 { border-color: var(--coop-blue-400); }
-.border-coop-indigo { border-color: var(--coop-indigo-600); }
-.border-coop-indigo-500 { border-color: var(--coop-indigo-500); }
-.border-coop-indigo-600 { border-color: var(--coop-indigo-600); }
-.border-coop-purple { border-color: var(--coop-purple-600); }
-.border-coop-purple-300 { border-color: var(--coop-purple-300); }
-.border-coop-purple-600 { border-color: var(--coop-purple-600); }
-.border-coop-yellow { border-color: var(--coop-yellow-600); }
-.border-coop-yellow-700 { border-color: var(--coop-yellow-700); }
-.border-coop-gron { border-color: var(--coop-gron-600); }
-.border-coop-gron-700 { border-color: var(--coop-gron-700); }
-.border-coop-morkgron { border-color: var(--coop-morkgron); }
+.border-coop-red {
+  border-color: var(--coop-red-600);
+}
+.border-coop-red-700 {
+  border-color: var(--coop-red-700);
+}
+.border-coop-orange {
+  border-color: var(--coop-orange-500);
+}
+.border-coop-orange-700 {
+  border-color: var(--coop-orange-700);
+}
+.border-coop-blue {
+  border-color: var(--coop-blue-600);
+}
+.border-coop-blue-700 {
+  border-color: var(--coop-blue-700);
+}
+.border-coop-blue-300 {
+  border-color: var(--coop-blue-300);
+}
+.border-coop-blue-400 {
+  border-color: var(--coop-blue-400);
+}
+.border-coop-indigo {
+  border-color: var(--coop-indigo-600);
+}
+.border-coop-indigo-500 {
+  border-color: var(--coop-indigo-500);
+}
+.border-coop-indigo-600 {
+  border-color: var(--coop-indigo-600);
+}
+.border-coop-purple {
+  border-color: var(--coop-purple-600);
+}
+.border-coop-purple-300 {
+  border-color: var(--coop-purple-300);
+}
+.border-coop-purple-600 {
+  border-color: var(--coop-purple-600);
+}
+.border-coop-yellow {
+  border-color: var(--coop-yellow-600);
+}
+.border-coop-yellow-700 {
+  border-color: var(--coop-yellow-700);
+}
+.border-coop-gron {
+  border-color: var(--coop-gron-600);
+}
+.border-coop-gron-700 {
+  border-color: var(--coop-gron-700);
+}
+.border-coop-morkgron {
+  border-color: var(--coop-morkgron);
+}

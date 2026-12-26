@@ -27,6 +27,7 @@ import { Route as QrKundonskemalRouteImport } from './routes/qr-kundonskemal'
 import { Route as QrKundonskemalFormRouteImport } from './routes/qr-kundonskemal-form'
 import { Route as QuickLoginRouteImport } from './routes/quick-login'
 import { Route as SchemaRouteImport } from './routes/schema'
+import { Route as SmdLeveranscheckRouteImport } from './routes/smd-leveranscheck'
 import { Route as UppgifterRouteImport } from './routes/uppgifter'
 
 const IndexRoute = IndexRouteImport.update({
@@ -119,6 +120,11 @@ const SchemaRoute = SchemaRouteImport.update({
   path: '/schema',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SmdLeveranscheckRoute = SmdLeveranscheckRouteImport.update({
+  id: '/smd-leveranscheck',
+  path: '/smd-leveranscheck',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UppgifterRoute = UppgifterRouteImport.update({
   id: '/uppgifter',
   path: '/uppgifter',
@@ -144,6 +150,7 @@ export interface FileRoutesByFullPath {
   '/qr-kundonskemal-form': typeof QrKundonskemalFormRoute
   '/quick-login': typeof QuickLoginRoute
   '/schema': typeof SchemaRoute
+  '/smd-leveranscheck': typeof SmdLeveranscheckRoute
   '/uppgifter': typeof UppgifterRoute
 }
 export interface FileRoutesByTo {
@@ -165,6 +172,7 @@ export interface FileRoutesByTo {
   '/qr-kundonskemal-form': typeof QrKundonskemalFormRoute
   '/quick-login': typeof QuickLoginRoute
   '/schema': typeof SchemaRoute
+  '/smd-leveranscheck': typeof SmdLeveranscheckRoute
   '/uppgifter': typeof UppgifterRoute
 }
 export interface FileRoutesById {
@@ -187,6 +195,7 @@ export interface FileRoutesById {
   '/qr-kundonskemal-form': typeof QrKundonskemalFormRoute
   '/quick-login': typeof QuickLoginRoute
   '/schema': typeof SchemaRoute
+  '/smd-leveranscheck': typeof SmdLeveranscheckRoute
   '/uppgifter': typeof UppgifterRoute
 }
 export interface FileRouteTypes {
@@ -210,6 +219,7 @@ export interface FileRouteTypes {
     | '/qr-kundonskemal-form'
     | '/quick-login'
     | '/schema'
+    | '/smd-leveranscheck'
     | '/uppgifter'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -231,6 +241,7 @@ export interface FileRouteTypes {
     | '/qr-kundonskemal-form'
     | '/quick-login'
     | '/schema'
+    | '/smd-leveranscheck'
     | '/uppgifter'
   id:
     | '__root__'
@@ -252,6 +263,7 @@ export interface FileRouteTypes {
     | '/qr-kundonskemal-form'
     | '/quick-login'
     | '/schema'
+    | '/smd-leveranscheck'
     | '/uppgifter'
   fileRoutesById: FileRoutesById
 }
@@ -274,6 +286,7 @@ export interface RootRouteChildren {
   QrKundonskemalFormRoute: typeof QrKundonskemalFormRoute
   QuickLoginRoute: typeof QuickLoginRoute
   SchemaRoute: typeof SchemaRoute
+  SmdLeveranscheckRoute: typeof SmdLeveranscheckRoute
   UppgifterRoute: typeof UppgifterRoute
 }
 
@@ -405,6 +418,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchemaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/smd-leveranscheck': {
+      id: '/smd-leveranscheck'
+      path: '/smd-leveranscheck'
+      fullPath: '/smd-leveranscheck'
+      preLoaderRoute: typeof SmdLeveranscheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/uppgifter': {
       id: '/uppgifter'
       path: '/uppgifter'
@@ -434,6 +454,7 @@ const rootRouteChildren: RootRouteChildren = {
   QrKundonskemalFormRoute: QrKundonskemalFormRoute,
   QuickLoginRoute: QuickLoginRoute,
   SchemaRoute: SchemaRoute,
+  SmdLeveranscheckRoute: SmdLeveranscheckRoute,
   UppgifterRoute: UppgifterRoute,
 }
 export const routeTree = rootRouteImport

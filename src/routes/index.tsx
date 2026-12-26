@@ -25,7 +25,9 @@ export const Route = createFileRoute("/")({
 function HubPage() {
   const { user, activeStore } = useAuth();
   const navigate = useNavigate();
-  const [missingPinUsers, setMissingPinUsers] = useState<{ id: string; display_name: string }[]>([]);
+  const [missingPinUsers, setMissingPinUsers] = useState<{ id: string; display_name: string }[]>(
+    [],
+  );
 
   // Varning för chefer/admin om användare utan PIN i aktuell butik
   const isManager = user?.role === "manager" || user?.role === "admin";
