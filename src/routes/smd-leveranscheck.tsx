@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
 import { PageHeader } from "@/components/page-header";
+import { SmdLeveranscheckHistory } from "@/components/smd-leveranscheck-history";
 import {
   Dialog,
   DialogContent,
@@ -23,6 +24,7 @@ import {
   type SmdScanTotals,
   type SmdScanUnit,
 } from "@/lib/smd-leveranscheck";
+import type { SmdHistoryCheck, SmdHistoryOrder } from "@/lib/smd-leveranscheck-history";
 
 export const Route = createFileRoute("/smd-leveranscheck")({
   component: SMDLeveransCheckPage,
@@ -31,6 +33,7 @@ export const Route = createFileRoute("/smd-leveranscheck")({
 const SMD_REFERER = "https://www.smdlogistics.se/mina-sidor";
 const SMD_ACCEPT_LANGUAGE = "sv,en;q=0.9,en-GB;q=0.8,en-US;q=0.7,sv-SE;q=0.6";
 const SMD_ORDER_PAGE_SIZE = 10;
+const SMD_HISTORY_QUERY_PAGE_SIZE = 500;
 const SMD_ORDER_HEADERS = {
   accept: "*/*",
   "accept-language": SMD_ACCEPT_LANGUAGE,
@@ -213,6 +216,12 @@ function SMDLeveransCheckPage() {
   const [savedOrdersFetchedAt, setSavedOrdersFetchedAt] = useState<string | null>(null);
   const [orderPageIndex, setOrderPageIndex] = useState(0);
   const [hasMoreOrderPages, setHasMoreOrderPages] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyOrders, setHistoryOrders] = useState<SmdHistoryOrder[]>([]);
+  const [historyChecks, setHistoryChecks] = useState<SmdHistoryCheck[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyRequestId = useRef(0);
   const [step, setStep] = useState<1 | 2>(1);
   const activeStoreId = activeStore?.id ?? null;
 
@@ -260,6 +269,12 @@ function SMDLeveransCheckPage() {
         if (error) throw error;
         if (cancelled) return;
 
+        historyRequestId.current += 1;
+        setShowHistory(false);
+        setHistoryOrders([]);
+        setHistoryChecks([]);
+        setHistoryLoading(false);
+        setHistoryError(null);
         scannedAmountsRef.current = {};
         setScannedAmounts({});
         pendingScanRef.current = null;
@@ -291,6 +306,12 @@ function SMDLeveransCheckPage() {
         });
       } catch (error) {
         if (cancelled) return;
+        historyRequestId.current += 1;
+        setShowHistory(false);
+        setHistoryOrders([]);
+        setHistoryChecks([]);
+        setHistoryLoading(false);
+        setHistoryError(null);
         console.error("[SMD-leveranscheck] Kunde inte ladda sparad orderhistorik.", {
           storeId: activeStoreId,
           error,
@@ -314,6 +335,77 @@ function SMDLeveransCheckPage() {
       cancelled = true;
     };
   }, [activeStoreId, authLoading]);
+
+  const loadHistory = async () => {
+    if (!activeStoreId || orderRowsStoreId !== activeStoreId) {
+      toast.error("Butikens sparade order har inte laddats ännu.");
+      return;
+    }
+
+    const requestId = ++historyRequestId.current;
+    setHistoryLoading(true);
+    setHistoryError(null);
+
+    try {
+      await Promise.all([...scanWriteQueues.current.values()]);
+      const ordersById = new Map<string, SmdHistoryOrder>();
+      for (let offset = 0; ; offset += SMD_HISTORY_QUERY_PAGE_SIZE) {
+        const { data, error } = await supabase
+          .from("smd_leveranscheck_order_batches")
+          .select("orders, fetched_at, id")
+          .eq("store_id", activeStoreId)
+          .order("fetched_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + SMD_HISTORY_QUERY_PAGE_SIZE - 1);
+        if (error) throw error;
+        const batches = data ?? [];
+        for (const batch of batches) {
+          const orders = parseOrderHistory(JSON.stringify({ orders: batch.orders }));
+          for (const order of orders) ordersById.set(order.orderId, order);
+        }
+        if (batches.length < SMD_HISTORY_QUERY_PAGE_SIZE) break;
+      }
+
+      const checks: SmdHistoryCheck[] = [];
+      for (let offset = 0; ; offset += SMD_HISTORY_QUERY_PAGE_SIZE) {
+        const { data, error } = await supabase
+          .from("smd_leveranscheck_checks")
+          .select("order_id, article_number, scanned_dfp, scanned_kfp")
+          .order("order_id", { ascending: true })
+          .order("article_number", { ascending: true })
+          .range(offset, offset + SMD_HISTORY_QUERY_PAGE_SIZE - 1);
+        if (error) throw error;
+        const page = (data ?? []) as SmdHistoryCheck[];
+        checks.push(...page);
+        if (page.length < SMD_HISTORY_QUERY_PAGE_SIZE) break;
+      }
+
+      if (requestId !== historyRequestId.current) return;
+      setHistoryOrders([...ordersById.values()]);
+      setHistoryChecks(checks);
+      console.info("[SMD-leveranscheck] Historik laddad.", {
+        storeId: activeStoreId,
+        deliveryCount: ordersById.size,
+        checkedRows: checks.length,
+      });
+    } catch (error) {
+      if (requestId !== historyRequestId.current) return;
+      const detail = getErrorMessage(error);
+      setHistoryError(detail);
+      console.error("[SMD-leveranscheck] Kunde inte läsa in leveranshistorik.", {
+        storeId: activeStoreId,
+        error,
+      });
+      toast.error("Leveranshistoriken kunde inte hämtas", { description: detail });
+    } finally {
+      if (requestId === historyRequestId.current) setHistoryLoading(false);
+    }
+  };
+
+  const openHistory = () => {
+    setShowHistory(true);
+    void loadHistory();
+  };
 
   const fetchOrderHistory = async (pageIndex = 1) => {
     if (!activeStoreId) {
@@ -367,7 +459,7 @@ function SMDLeveransCheckPage() {
       if (!response.data) throw new Error("SMD svarade utan orderdata.");
 
       const pageOrders = parseOrderHistory(response.data);
-      const existingOrders = pageIndex === 1 || orderRowsStoreId !== activeStoreId ? [] : orderRows;
+      const existingOrders = orderRowsStoreId === activeStoreId ? orderRows : [];
       const ordersById = new Map(existingOrders.map((order) => [order.orderId, order]));
       for (const order of pageOrders) ordersById.set(order.orderId, order);
       const orders = [...ordersById.values()];
@@ -675,7 +767,13 @@ function SMDLeveransCheckPage() {
 
   const handleScan = useCallback(
     (rawCode: string) => {
-      if (step !== 2 || !selectedOrder || !activeStoreId || orderRowsStoreId !== activeStoreId) {
+      if (
+        step !== 2 ||
+        showHistory ||
+        !selectedOrder ||
+        !activeStoreId ||
+        orderRowsStoreId !== activeStoreId
+      ) {
         return;
       }
       if (pendingScanRef.current) {
@@ -740,13 +838,13 @@ function SMDLeveransCheckPage() {
       setAddQuantity("1");
       setTotalQuantity(String(currentUnitCount + 1));
     },
-    [activeStoreId, orderRows, orderRowsStoreId, productLookup, selectedOrder, step],
+    [activeStoreId, orderRows, orderRowsStoreId, productLookup, selectedOrder, showHistory, step],
   );
 
   useEffect(() => {
-    if (step !== 2) return;
+    if (step !== 2 || showHistory) return;
     return onScan(handleScan);
-  }, [handleScan, onScan, step]);
+  }, [handleScan, onScan, showHistory, step]);
 
   const activeOrder =
     orderRowsStoreId === activeStoreId
@@ -783,6 +881,16 @@ function SMDLeveransCheckPage() {
         <p role="status" className="rounded-md border border-coop-gray-300 p-4 text-sm">
           Välj en aktiv butik för att visa eller hämta butikens SMD-order.
         </p>
+      ) : showHistory ? (
+        <SmdLeveranscheckHistory
+          orders={historyOrders}
+          checks={historyChecks}
+          isLoading={historyLoading}
+          error={historyError}
+          storeName={activeStore.name}
+          onBack={() => setShowHistory(false)}
+          onRetry={() => void loadHistory()}
+        />
       ) : step === 1 ? (
         <section className="space-y-5">
           <div>
@@ -808,6 +916,13 @@ function SMDLeveransCheckPage() {
                 Kontrollerar SMD-kopplingen …
               </p>
             ) : null}
+            <button
+              type="button"
+              onClick={openHistory}
+              className="mb-3 rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+            >
+              Visa tidigare kontroller
+            </button>
             <button
               type="button"
               onClick={() => void fetchOrderHistory()}
@@ -890,13 +1005,22 @@ function SMDLeveransCheckPage() {
                 streckkodsläsare eller använd kameran.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
-            >
-              Tillbaka till steg 1
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+              >
+                Tillbaka till steg 1
+              </button>
+              <button
+                type="button"
+                onClick={openHistory}
+                className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+              >
+                Visa tidigare kontroller
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-3 rounded-md border border-coop-gray-300 p-3">
