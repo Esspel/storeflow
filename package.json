@@ -61,7 +61,7 @@
     "react-dom": "^19.2.8",
     "recharts": "^3.10.1",
     "sonner": "^2.0.7",
-    "supabase": "^2.122.1",
+    "supabase": "^3.6.0",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.3",
     "terser": "^5.51.4",
