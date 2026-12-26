@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
+import { ChevronDown, ChevronUp } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { SmdLeveranscheckHistory } from "@/components/smd-leveranscheck-history";
 import {
@@ -49,6 +50,8 @@ const SMD_PRODUCT_HEADERS = {
   "upgrade-insecure-requests": "1",
 };
 
+const SMD_BASE_URL = "https://www.smdlogistics.se";
+
 type SmdOrderRow = {
   name: string;
   articleNumber: string;
@@ -57,6 +60,7 @@ type SmdOrderRow = {
   deliveredAmount: number | null;
   notDelivered: boolean;
   link: { href: string } | null;
+  imageUrl: string | null;
 };
 
 type SmdOrder = {
@@ -81,6 +85,13 @@ type EanCacheRow = {
   article_number: string;
   ean_type: "dfp" | "kfp";
   ean_code: string;
+};
+type LastScanned = {
+  key: string;
+  name: string;
+  articleNumber: string;
+  unitName: string;
+  type: SmdScanUnit;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -134,6 +145,10 @@ function parseOrderHistory(response: string): SmdOrder[] {
         isRecord(rawRow.link) && typeof rawRow.link.href === "string"
           ? { href: rawRow.link.href }
           : null;
+      const imageUrl =
+        isRecord(rawRow) && typeof rawRow.imageUrl === "string" && rawRow.imageUrl.length > 0
+          ? rawRow.imageUrl
+          : null;
 
       return {
         name: toDisplayString(rawRow.name, rawRow.articleNumber),
@@ -143,6 +158,7 @@ function parseOrderHistory(response: string): SmdOrder[] {
         deliveredAmount,
         notDelivered,
         link,
+        imageUrl,
       };
     });
 
@@ -192,6 +208,42 @@ function assertSuccessfulSmdResponse(response: ProxyResponse, url: string) {
   }
 }
 
+function getUnitName(row: SmdOrderRow): string {
+  const href = row.link?.href?.toLowerCase() ?? "";
+  if (href.includes("cigaretter") || href.includes("cigarretter")) return "Limpa";
+  if (href.includes("snus") || href.includes("nikotinportioner")) return "Stock";
+  return "B-pack";
+}
+
+function getProductImageUrl(row: SmdOrderRow): string | null {
+  if (!row.imageUrl) return null;
+  try {
+    return new URL(row.imageUrl, SMD_BASE_URL).toString();
+  } catch {
+    return null;
+  }
+}
+
+function scannedDfpOf(totals: ScanTotals, kfpPerDfp: number | null): number {
+  return totals.dfp + (kfpPerDfp ? totals.kfp / kfpPerDfp : 0);
+}
+
+function isCompleted(row: SmdOrderRow, totals: ScanTotals): boolean {
+  if (row.notDelivered) return false;
+  const expected = row.deliveredAmount;
+  if (expected === null) return false;
+  const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
+  return scannedDfpOf(totals, kfpPerDfp) >= expected;
+}
+
+function formatScanned(totals: ScanTotals, row: SmdOrderRow): string {
+  const unitName = getUnitName(row);
+  const parts: string[] = [];
+  if (totals.dfp > 0) parts.push(`${totals.dfp} ${unitName}`);
+  if (totals.kfp > 0) parts.push(`${totals.kfp} KFP`);
+  return parts.length > 0 ? parts.join(" + ") : "–";
+}
+
 function SMDLeveransCheckPage() {
   const { onScan } = useBarcodeContext();
   const { activeStore, loading: authLoading } = useAuth();
@@ -205,10 +257,21 @@ function SMDLeveransCheckPage() {
   const [pendingScan, setPendingScan] = useState<PendingScan | null>(null);
   const [addQuantity, setAddQuantity] = useState("1");
   const [totalQuantity, setTotalQuantity] = useState("1");
+  const [kfpScanPending, setKfpScanPending] = useState<{
+    row: SmdOrderRow;
+    code: string;
+    unitName: string;
+  } | null>(null);
   const scannedAmountsRef = useRef<Record<string, ScanTotals>>({});
   const pendingScanRef = useRef<PendingScan | null>(null);
+  const kfpScanPendingRef = useRef<{
+    row: SmdOrderRow;
+    code: string;
+    unitName: string;
+  } | null>(null);
   const scanWriteQueues = useRef(new Map<string, Promise<void>>());
   const unknownConversionWarnings = useRef(new Set<string>());
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [fetchingData, setFetchingData] = useState(false);
   const [preparingOrder, setPreparingOrder] = useState(false);
   const [orderFetched, setOrderFetched] = useState(false);
@@ -222,8 +285,70 @@ function SMDLeveransCheckPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyRequestId = useRef(0);
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [notDeliveredExpanded, setNotDeliveredExpanded] = useState(false);
+  const [lastScanned, setLastScanned] = useState<LastScanned | null>(null);
   const activeStoreId = activeStore?.id ?? null;
+
+  const getAudioContext = () => {
+    if (audioCtxRef.current) return audioCtxRef.current;
+    const AudioContextCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return null;
+    audioCtxRef.current = new AudioContextCtor();
+    return audioCtxRef.current;
+  };
+
+  const playBeep = useCallback(() => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.15);
+    } catch {
+      // Audio not available
+    }
+  }, []);
+
+  const playErrorBeep = useCallback(() => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(150, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.25);
+    } catch {
+      // Audio not available
+    }
+  }, []);
+
+  const vibrateLight = useCallback(() => {
+    navigator.vibrate?.(50);
+  }, []);
+
+  const vibrateError = useCallback(() => {
+    navigator.vibrate?.([100, 50, 100]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -279,9 +404,15 @@ function SMDLeveransCheckPage() {
         setScannedAmounts({});
         pendingScanRef.current = null;
         setPendingScan(null);
+        setKfpScanPending(null);
+        kfpScanPendingRef.current = null;
         setSelectedOrder("");
         setProductLookup({});
         setStep(1);
+        setSearchQuery("");
+        setCompletedExpanded(false);
+        setNotDeliveredExpanded(false);
+        setLastScanned(null);
         if (!data) {
           setOrderRows([]);
           setOrderFetched(false);
@@ -312,7 +443,7 @@ function SMDLeveransCheckPage() {
         setHistoryChecks([]);
         setHistoryLoading(false);
         setHistoryError(null);
-        console.error("[SMD-leveranscheck] Kunde inte ladda sparad orderhistorik.", {
+        console.error("[SMD-leveranscheck] Kunde inte läsa in leveranshistorik.", {
           storeId: activeStoreId,
           error,
         });
@@ -648,6 +779,10 @@ function SMDLeveransCheckPage() {
 
       setProductLookup(lookup);
       setStep(2);
+      setSearchQuery("");
+      setCompletedExpanded(false);
+      setNotDeliveredExpanded(false);
+      setLastScanned(null);
       console.info("[SMD-leveranscheck] Orderkontrollen är förberedd.", {
         orderId: selectedOrder,
         articleCount: order.orderRows.length,
@@ -679,6 +814,11 @@ function SMDLeveransCheckPage() {
     setPendingScan(null);
   };
 
+  const closeKfpDialog = () => {
+    kfpScanPendingRef.current = null;
+    setKfpScanPending(null);
+  };
+
   const confirmScanCount = (action: SmdScanAction, rawQuantity: string) => {
     const pending = pendingScanRef.current;
     if (!pending) return;
@@ -698,12 +838,69 @@ function SMDLeveransCheckPage() {
       return;
     }
 
+    commitScan(pending, next, action, quantity);
+    closeScanDialog();
+  };
+
+  const addScanUnit = (row: SmdOrderRow, type: SmdScanUnit, unitName: string) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const previous = scannedAmountsRef.current[key] ?? { dfp: 0, kfp: 0 };
+    const next = applySmdScanCount(previous, type, "add", 1);
+    const pending: PendingScan = {
+      orderId: selectedOrder,
+      row,
+      code: "",
+      type,
+      currentUnitCount: previous[type],
+      isRepeat: previous[type] > 0,
+    };
+    commitScan(pending, next, "add", 1);
+    setLastScanned({
+      key,
+      name: row.name,
+      articleNumber: row.articleNumber,
+      unitName,
+      type,
+    });
+    playBeep();
+    vibrateLight();
+  };
+
+  const removeScanUnit = (row: SmdOrderRow, type: SmdScanUnit, unitName: string) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const previous = scannedAmountsRef.current[key] ?? { dfp: 0, kfp: 0 };
+    const current = previous[type];
+    if (current <= 0) return;
+    const next = applySmdScanCount(previous, type, "add", -1);
+    const pending: PendingScan = {
+      orderId: selectedOrder,
+      row,
+      code: "",
+      type,
+      currentUnitCount: previous[type],
+      isRepeat: previous[type] > 0,
+    };
+    commitScan(pending, next, "add", -1);
+    if (lastScanned?.key === key && scannedAmountsRef.current[key]?.[type] === 0) {
+      setLastScanned(null);
+    }
+    playBeep();
+    vibrateLight();
+  };
+
+  const commitScan = (
+    pending: PendingScan,
+    next: ScanTotals,
+    action: SmdScanAction,
+    quantity: number,
+  ) => {
+    const key = `${pending.orderId}-${pending.row.articleNumber}`;
     const updated = { ...scannedAmountsRef.current, [key]: next };
     scannedAmountsRef.current = updated;
     setScannedAmounts(updated);
 
     const kfpPerDfp = getKfpPerDfp(pending.row.unitQuantity);
-    const scannedDfp = next.dfp + (kfpPerDfp ? next.kfp / kfpPerDfp : 0);
+    const scannedDfp = scannedDfpOf(next, kfpPerDfp);
     const write = (scanWriteQueues.current.get(key) ?? Promise.resolve())
       .then(async () => {
         const { error } = await supabase.from("smd_leveranscheck_checks").upsert(
@@ -734,7 +931,7 @@ function SMDLeveransCheckPage() {
       if (scanWriteQueues.current.get(key) === write) scanWriteQueues.current.delete(key);
     });
 
-    console.info("[SMD-leveranscheck] Skannat antal bekräftat.", {
+    console.info("[SMD-leveranscheck] Skanning bekräftad.", {
       orderId: pending.orderId,
       articleNumber: pending.row.articleNumber,
       eanCode: pending.code,
@@ -762,7 +959,6 @@ function SMDLeveransCheckPage() {
           "Orderinformationen saknar omräkning för denna artikel. Kontrollera mängden manuellt.",
       });
     }
-    closeScanDialog();
   };
 
   const handleScan = useCallback(
@@ -779,10 +975,14 @@ function SMDLeveransCheckPage() {
       if (pendingScanRef.current) {
         console.warn(
           "[SMD-leveranscheck] Skanning ignorerades medan bekräftelsedialogen är öppen.",
-          {
-            code: rawCode,
-          },
+          { code: rawCode },
         );
+        return;
+      }
+      if (kfpScanPendingRef.current) {
+        console.warn("[SMD-leveranscheck] Skanning ignorerades medan KFP-dialog är öppen.", {
+          code: rawCode,
+        });
         return;
       }
 
@@ -790,6 +990,8 @@ function SMDLeveransCheckPage() {
       const match = productLookup[code];
       if (match === null) {
         console.error("[SMD-leveranscheck] Skannad EAN-kod är tvetydig.", { code, selectedOrder });
+        playErrorBeep();
+        vibrateError();
         toast.error("EAN-koden är kopplad till flera artiklar", {
           description: "Kontrollera artikelns EAN-information innan du fortsätter.",
         });
@@ -801,7 +1003,9 @@ function SMDLeveransCheckPage() {
           orderId: selectedOrder,
           knownEanCount: Object.keys(productLookup).length,
         });
-        toast.error("EAN-koden matchar ingen artikel i ordern", {
+        playErrorBeep();
+        vibrateError();
+        toast.error("Ingen match", {
           description: `Skannad kod: ${code}. Kontrollera att rätt order är vald och att EAN-koderna har hämtats.`,
         });
         return;
@@ -816,9 +1020,28 @@ function SMDLeveransCheckPage() {
           articleNumber: match.articleNumber,
           orderId: selectedOrder,
         });
+        playErrorBeep();
+        vibrateError();
         toast.error("Artikeln finns inte i den valda ordern", {
           description: `Artikelnummer: ${match.articleNumber}`,
         });
+        return;
+      }
+
+      if (match.type === "kfp") {
+        const unitName = getUnitName(row);
+        const pending: PendingScan = {
+          orderId: selectedOrder,
+          row,
+          code,
+          type: "kfp",
+          currentUnitCount: 0,
+          isRepeat: false,
+        };
+        pendingScanRef.current = pending;
+        setPendingScan(pending);
+        setKfpScanPending({ row, code, unitName });
+        kfpScanPendingRef.current = { row, code, unitName };
         return;
       }
 
@@ -838,7 +1061,17 @@ function SMDLeveransCheckPage() {
       setAddQuantity("1");
       setTotalQuantity(String(currentUnitCount + 1));
     },
-    [activeStoreId, orderRows, orderRowsStoreId, productLookup, selectedOrder, showHistory, step],
+    [
+      activeStoreId,
+      orderRows,
+      orderRowsStoreId,
+      productLookup,
+      selectedOrder,
+      showHistory,
+      step,
+      playErrorBeep,
+      vibrateError,
+    ],
   );
 
   useEffect(() => {
@@ -850,6 +1083,66 @@ function SMDLeveransCheckPage() {
     orderRowsStoreId === activeStoreId
       ? orderRows.find((order) => order.orderId === selectedOrder)
       : undefined;
+
+  // ---- Derived data for Step 2 ----
+  const allRows: SmdOrderRow[] = activeOrder?.orderRows ?? [];
+  const deliverableRows = allRows.filter((row) => !row.notDelivered);
+  const notDeliveredRows = allRows.filter((row) => row.notDelivered);
+
+  const searchLower = searchQuery.toLowerCase();
+  const filteredDeliverable = deliverableRows.filter(
+    (row) =>
+      row.name.toLowerCase().includes(searchLower) ||
+      row.articleNumber.toLowerCase().includes(searchLower),
+  );
+
+  const activeCards = filteredDeliverable.filter((row) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+    return !isCompleted(row, totals);
+  });
+  const completedCards = filteredDeliverable.filter((row) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+    return isCompleted(row, totals);
+  });
+
+  const allDeliverableCompleted = deliverableRows.every((row) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+    return isCompleted(row, totals);
+  });
+
+  // ---- Summary data (step 3) ----
+  const approvedCount = deliverableRows.filter((row) => {
+    const key = `${selectedOrder}-${row.articleNumber}`;
+    const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+    return isCompleted(row, totals);
+  }).length;
+
+  const discrepancyRows = deliverableRows
+    .flatMap((row) => {
+      const key = `${selectedOrder}-${row.articleNumber}`;
+      const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+      const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
+      const scannedDfp = scannedDfpOf(totals, kfpPerDfp);
+      const expected = row.deliveredAmount;
+      const issues: string[] = [];
+      if (expected === null) {
+        issues.push("Kvantitet saknas i SMD");
+      } else if (scannedDfp < expected) {
+        issues.push(`Saknas ${(expected - scannedDfp).toFixed(2)} ${getUnitName(row)}`);
+      } else if (scannedDfp > expected) {
+        issues.push(`Överskott ${(scannedDfp - expected).toFixed(2)} ${getUnitName(row)}`);
+      }
+      if (totals.kfp > 0 && !kfpPerDfp) {
+        issues.push("KFP-omräkning saknas");
+      }
+      return issues.length > 0 ? { row, issues } : null;
+    })
+    .filter((item): item is { row: SmdOrderRow; issues: string[] } => item !== null);
+
+  const hasDiscrepancies = discrepancyRows.length > 0;
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
@@ -891,109 +1184,68 @@ function SMDLeveransCheckPage() {
           onBack={() => setShowHistory(false)}
           onRetry={() => void loadHistory()}
         />
-      ) : step === 1 ? (
+      ) : step === 3 ? (
         <section className="space-y-5">
-          <div>
-            <h2 className="mb-2 text-xl font-bold">Steg 1: Hämta och välj order</h2>
-            <p className="mb-3 text-sm text-coop-gray-600">
-              Hämta första sidan från SMD och välj sedan ordern som ska kontrolleras. Du kan hämta
-              fler sidor vid behov. Orderlistan sparas för {activeStore.name} så att kontrollen kan
-              fortsätta på en handdator.
-            </p>
-            {extensionStatus === "ready" && (
-              <p className="mb-3 text-sm text-coop-gray-600">
-                Om du ska fortsätta på en handdator: välj ordern och gå vidare här på datorn först.
-                Då hämtas och sparas artikelns EAN-koder.
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">Kontroll slutförd</h2>
+              <p className="text-sm text-coop-gray-600">
+                Sammanfattning för order {activeOrder?.externalOrderID ?? selectedOrder}.
               </p>
-            )}
-            {extensionStatus === "missing" ? (
-              <p role="status" className="mb-3 rounded-md border border-coop-gray-300 p-3 text-sm">
-                Nya order hämtas på en dator med Chrome och Intern Proxy Bridge-tillägget. Sparade
-                order kan öppnas och kontrolleras här.
-              </p>
-            ) : extensionStatus === "checking" ? (
-              <p role="status" className="mb-3 text-sm text-coop-gray-600">
-                Kontrollerar SMD-kopplingen …
-              </p>
-            ) : null}
+            </div>
             <button
               type="button"
-              onClick={openHistory}
-              className="mb-3 rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+              onClick={() => {
+                setStep(2);
+                setSearchQuery("");
+              }}
+              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
             >
-              Visa tidigare kontroller
+              Fortsätt skanna
             </button>
-            <button
-              type="button"
-              onClick={() => void fetchOrderHistory()}
-              disabled={fetchingData || extensionStatus !== "ready" || !activeStoreId}
-              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {fetchingData
-                ? "Hämtar order …"
-                : orderFetched
-                  ? "Hämta första sidan på nytt"
-                  : "Hämta från SMD"}
-            </button>
-            {orderFetched && hasMoreOrderPages && (
-              <button
-                type="button"
-                onClick={() => void fetchOrderHistory(orderPageIndex + 1)}
-                disabled={
-                  fetchingData || extensionStatus !== "ready" || orderRowsStoreId !== activeStoreId
-                }
-                className="ml-2 rounded-md border border-coop-gray-300 px-4 py-2 transition-colors hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {fetchingData ? "Hämtar order …" : `Hämta nästa sida (${orderPageIndex + 1})`}
-              </button>
+          </div>
+
+          <div className="rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]">
+            <div className="flex items-center justify-between mb-4">
+              <p className="text-sm font-medium text-coop-gray-900">Godkända artiklar</p>
+              <p className="text-2xl font-semibold text-success tabular-nums">
+                {approvedCount} av {deliverableRows.length}
+              </p>
+            </div>
+
+            {hasDiscrepancies && (
+              <>
+                <h3 className="mb-2 text-sm font-semibold text-destructive">Avvikelser / fel</h3>
+                <ul className="space-y-2 text-sm">
+                  {discrepancyRows.map(({ row, issues }) => (
+                    <li
+                      key={`${selectedOrder}-${row.articleNumber}`}
+                      className="flex items-start gap-2 text-destructive/90"
+                    >
+                      <span className="flex shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive text-xs font-bold">
+                        !
+                      </span>
+                      <div>
+                        <p className="font-medium">{row.name}</p>
+                        <p className="text-xs text-coop-gray-600">Artikelnr {row.articleNumber}</p>
+                        <ul className="mt-1 text-xs space-y-0.5 list-disc list-inside text-destructive">
+                          {issues.map((issue, i) => (
+                            <li key={i}>{issue}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
-            {orderFetched && !hasMoreOrderPages && (
-              <p role="status" className="mt-2 text-sm text-coop-gray-600">
-                Alla tillgängliga sidor med order har hämtats.
+
+            {!hasDiscrepancies && (
+              <p className="text-sm text-success">
+                Inga avvikelser — alla levererade artiklar är kontrollerade.
               </p>
             )}
           </div>
-
-          {savedOrdersFetchedAt && (
-            <p role="status" className="text-sm text-coop-gray-600">
-              Den sparade orderlistan hämtades {savedOrdersFetchedAt}.
-            </p>
-          )}
-
-          {orderFetched && orderRows.length === 0 && (
-            <p role="status" className="rounded-md border border-coop-gray-300 p-4 text-sm">
-              Inga order hittades i den senast hämtade SMD-orderhistoriken.
-            </p>
-          )}
-
-          {orderFetched && orderRows.length > 0 && (
-            <div>
-              <label htmlFor="smd-order" className="mb-1 block text-sm font-medium">
-                Välj order
-              </label>
-              <select
-                id="smd-order"
-                value={selectedOrder}
-                onChange={(event) => setSelectedOrder(event.target.value)}
-                className="mb-3 w-full rounded-md border border-coop-gray-300 p-2"
-              >
-                <option value="">Välj en order</option>
-                {orderRows.map((order) => (
-                  <option key={order.orderId} value={order.orderId}>
-                    {order.externalOrderID} — {order.orderStatus} ({order.orderDate})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => void prepareOrder()}
-                disabled={!selectedOrder || preparingOrder}
-                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {preparingOrder ? "Förbereder order …" : "Nästa: kontrollera leveransen"}
-              </button>
-            </div>
-          )}
         </section>
       ) : (
         <section className="space-y-5">
@@ -1020,88 +1272,305 @@ function SMDLeveransCheckPage() {
               >
                 Visa tidigare kontroller
               </button>
+              {allDeliverableCompleted && deliverableRows.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
+                >
+                  Klar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  disabled={!allDeliverableCompleted}
+                  className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm text-coop-gray-600 hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Klar
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Senast skannad banner */}
+          {lastScanned && (
+            <div
+              className="sticky top-[96px] z-10 flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900 shadow-sm"
+              style={{ position: "sticky" }}
+            >
+              <span className="font-medium">Senast skannad:</span>{" "}
+              <span className="font-semibold">{lastScanned.name}</span>
+              <span className="text-coop-gray-600">· {lastScanned.articleNumber}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const row = allRows.find(
+                    (r) => `${selectedOrder}-${r.articleNumber}` === lastScanned.key,
+                  );
+                  if (!row) return;
+                  removeScanUnit(row, lastScanned.type, lastScanned.unitName);
+                  setLastScanned(null);
+                }}
+                className="ml-2 flex shrink-0 items-center justify-center rounded-md border border-green-300 px-1.5 py-0.5 text-xs font-bold text-green-900 hover:bg-green-100"
+              >
+                −1
+              </button>
+            </div>
+          )}
+
+          {/* Search / filter */}
+          <div className="rounded-md border border-coop-gray-300 p-3">
+            <label
+              htmlFor="smd-scan-search"
+              className="mb-1 block text-xs font-medium text-coop-gray-600"
+            >
+              Sök artikel eller artikelnummer
+            </label>
+            <input
+              id="smd-scan-search"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Sök…"
+              className="w-full rounded-md border border-coop-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-green-600"
+            />
           </div>
 
           <div className="flex items-center gap-3 rounded-md border border-coop-gray-300 p-3">
             <BarcodeScanButton onScan={handleScan} />
             <p className="text-sm text-coop-gray-600">
-              Bekräfta antal efter varje skanning. Om samma EAN skannas igen kan du lägga till antal
-              eller ändra totalen.
+              Skanna streckkoden. KFP ger val mellan lös KFP och hel förpackning. Använd + / − på
+              varje kort för att justera.
             </p>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="bg-coop-gray-100">
-                  <th className="border p-2 text-left">Artikel</th>
-                  <th className="border p-2 text-center">Beställd</th>
-                  <th className="border p-2 text-center">Levererad enligt SMD</th>
-                  <th className="border p-2 text-center">Skannad</th>
-                  <th className="border p-2 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeOrder?.orderRows.map((row) => {
+          {/* Active cards */}
+          {activeCards.length > 0 ? (
+            <div className="grid gap-3">
+              {activeCards.map((row) => {
+                const key = `${selectedOrder}-${row.articleNumber}`;
+                const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+                const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
+                const unitName = getUnitName(row);
+                const hasEan = Object.values(productLookup).some(
+                  (match) => match?.articleNumber === row.articleNumber,
+                );
+                const imageUrl = getProductImageUrl(row);
+
+                return (
+                  <div
+                    key={row.articleNumber}
+                    className="rounded-xl border border-coop-gray-200 bg-white p-3 shadow-sm"
+                  >
+                    <div className="flex gap-3">
+                      {imageUrl ? (
+                        <img
+                          src={imageUrl}
+                          alt={row.name}
+                          className="shrink-0 rounded-lg w-16 h-16 object-cover border border-coop-gray-200"
+                        />
+                      ) : (
+                        <div className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-400 text-xs">
+                          Foto saknas
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-baseline gap-1">
+                          <span className="font-semibold text-coop-gray-900">{row.name}</span>
+                          <span className="text-xs text-coop-gray-600">{row.articleNumber}</span>
+                        </div>
+                        <p className="text-xs text-coop-gray-600">
+                          {row.unitQuantity ? `Förpackning: {row.unitQuantity}` : ""}
+                        </p>
+                        {!hasEan && (
+                          <p className="mt-0.5 text-xs font-medium text-red-700">EAN-kod saknas</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs font-medium text-coop-gray-600">Skannat:</span>
+                        <span className="text-sm font-semibold text-coop-gray-900">
+                          {formatScanned(totals, row)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => removeScanUnit(row, "dfp", unitName)}
+                          disabled={totals.dfp <= 0 && totals.kfp <= 0}
+                          className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          −
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addScanUnit(row, "dfp", unitName)}
+                          className="shrink-0 rounded-md border border-green-700 bg-green-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-green-700"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-2 text-xs text-coop-gray-500">
+                      {row.deliveredAmount === null
+                        ? "Levererad enligt SMD: uppgift saknas"
+                        : `Förväntat: ${row.deliveredAmount} ${unitName}`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="rounded-md border border-coop-gray-300 p-4 text-sm text-center text-coop-gray-600">
+              Inga återstående artiklar att skanna.
+            </p>
+          )}
+
+          {/* Färdiga section */}
+          <div className="rounded-xl border border-coop-gray-200 bg-white overflow-hidden shadow-sm">
+            <button
+              type="button"
+              onClick={() => setCompletedExpanded((v) => !v)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-coop-gray-600 hover:bg-coop-gray-50"
+              aria-expanded={completedExpanded}
+            >
+              {completedExpanded ? (
+                <ChevronUp className="h-4 w-4 shrink-0" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0" />
+              )}
+              Färdiga ({completedCards.length})
+              <span className="ml-auto text-xs text-coop-gray-400">
+                {completedCards.length > 0 ? "Kan justeras" : ""}
+              </span>
+            </button>
+            {completedExpanded && (
+              <div className="divide-y border-t border-coop-gray-200">
+                {completedCards.map((row) => {
                   const key = `${selectedOrder}-${row.articleNumber}`;
                   const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
                   const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
-                  const scannedDfp = totals.dfp + (kfpPerDfp ? totals.kfp / kfpPerDfp : 0);
-                  const expected = row.deliveredAmount;
-                  const status = getSmdDeliveryStatus({
-                    notDelivered: row.notDelivered,
-                    expectedDfp: expected,
-                    scannedDfp,
-                    scannedKfp: totals.kfp,
-                    kfpPerDfp,
-                  });
-                  const hasEan = Object.values(productLookup).some(
-                    (match) => match?.articleNumber === row.articleNumber,
-                  );
-                  const scannedLabel = [
-                    totals.dfp > 0 ? `${totals.dfp} DFP` : "",
-                    totals.kfp > 0 ? `${totals.kfp} KFP` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" + ");
+                  const unitName = getUnitName(row);
+                  const imageUrl = getProductImageUrl(row);
 
                   return (
-                    <tr key={row.articleNumber} className="border-t">
-                      <td className="border p-2">
-                        <span className="font-medium">{row.name}</span>
-                        <br />
-                        <small>Artikelnr: {row.articleNumber}</small>
-                        {row.unitQuantity && (
-                          <>
-                            <br />
-                            <small>Förpackning: {row.unitQuantity}</small>
-                          </>
-                        )}
-                        {!hasEan && (
-                          <>
-                            <br />
-                            <small className="text-red-700">EAN-kod saknas</small>
-                          </>
-                        )}
-                      </td>
-                      <td className="border p-2 text-center">{row.orderedQuantity}</td>
-                      <td className="border p-2 text-center">
-                        {expected === null ? "Uppgift saknas" : expected}
-                        {row.notDelivered && (
-                          <div className="text-xs font-medium text-red-700">
-                            Ej levererad enligt SMD
-                          </div>
-                        )}
-                      </td>
-                      <td className="border p-2 text-center">{scannedLabel || "–"}</td>
-                      <td className="border p-2 text-center">{status}</td>
-                    </tr>
+                    <div key={row.articleNumber} className="p-3 flex gap-3">
+                      {imageUrl ? (
+                        <img
+                          src={imageUrl}
+                          alt={row.name}
+                          className="shrink-0 rounded-lg w-12 h-12 object-cover border border-coop-gray-200"
+                        />
+                      ) : (
+                        <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-400 text-xs">
+                          –
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-baseline gap-1">
+                          <span className="font-medium text-emerald-900">{row.name}</span>
+                          <span className="text-xs text-emerald-600">{row.articleNumber}</span>
+                        </div>
+                        <p className="text-xs text-emerald-600">
+                          {formatScanned(totals, row)} · klart
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => removeScanUnit(row, "dfp", unitName)}
+                          className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100"
+                        >
+                          −
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addScanUnit(row, "dfp", unitName)}
+                          className="shrink-0 rounded-md border border-green-700 bg-green-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-green-700"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
+
+          {/* Ej levererat enligt SMD section */}
+          {notDeliveredRows.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 overflow-hidden shadow-sm">
+              <button
+                type="button"
+                onClick={() => setNotDeliveredExpanded((v) => !v)}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-amber-800 hover:bg-amber-100"
+                aria-expanded={notDeliveredExpanded}
+              >
+                {notDeliveredExpanded ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                )}
+                Ej levererat enligt SMD ({notDeliveredRows.length})
+              </button>
+              {notDeliveredExpanded && (
+                <div className="divide-y border-t border-amber-200">
+                  {notDeliveredRows.map((row) => {
+                    const key = `${selectedOrder}-${row.articleNumber}`;
+                    const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+                    const unitName = getUnitName(row);
+                    const imageUrl = getProductImageUrl(row);
+
+                    return (
+                      <div key={row.articleNumber} className="p-3 flex gap-3">
+                        {imageUrl ? (
+                          <img
+                            src={imageUrl}
+                            alt={row.name}
+                            className="shrink-0 rounded-lg w-12 h-12 object-cover border border-amber-200"
+                          />
+                        ) : (
+                          <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-amber-200 bg-amber-100 text-amber-400 text-xs">
+                            –
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-baseline gap-1">
+                            <span className="font-medium text-amber-900">{row.name}</span>
+                            <span className="text-xs text-amber-600">{row.articleNumber}</span>
+                          </div>
+                          <p className="text-xs text-amber-600">
+                            Ej levererad enligt SMD · skannat: {formatScanned(totals, row)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => removeScanUnit(row, "dfp", unitName)}
+                            className="shrink-0 rounded-md border border-coop-gray-300 px-2 py-1.5 text-xs font-semibold text-coop-gray-700 hover:bg-coop-gray-100"
+                          >
+                            −
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addScanUnit(row, "dfp", unitName)}
+                            className="shrink-0 rounded-md border border-amber-700 bg-amber-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -1214,6 +1683,50 @@ function SMDLeveransCheckPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {kfpScanPending !== null && (
+        <Dialog open onOpenChange={closeKfpDialog}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Skannad KFP</DialogTitle>
+              <DialogDescription>
+                Hur vill du registrera {kfpScanPending.row.name}?
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  addScanUnit(kfpScanPending.row, "kfp", kfpScanPending.unitName);
+                  closeKfpDialog();
+                }}
+                className="w-full rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+              >
+                Lös KFP (+1 KFP)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  addScanUnit(kfpScanPending.row, "dfp", kfpScanPending.unitName);
+                  closeKfpDialog();
+                }}
+                className="w-full rounded-md bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700"
+              >
+                Hel {kfpScanPending.unitName} (+1)
+              </button>
+            </div>
+            <DialogFooter>
+              <button
+                type="button"
+                onClick={closeKfpDialog}
+                className="rounded-md border border-coop-gray-300 px-4 py-2 hover:bg-coop-gray-100"
+              >
+                Avbryt
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

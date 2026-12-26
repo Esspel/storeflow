@@ -226,9 +226,10 @@ export function AppShell() {
 
   const isActive = (to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
 
-  const moreRoutes = [{ to: "/kundrunda", label: "Kundrunda", Icon: UserRound }].filter(
-    (r) => !isPageHidden(user, r.to),
-  );
+  const moreRoutes = [
+    { to: "/kundrunda", label: "Kundrunda", Icon: UserRound },
+    { to: "/smd-leveranscheck", label: "SMD-leveranscheck", Icon: Box },
+  ].filter((r) => !isPageHidden(user, r.to));
   const isMoreActive = moreRoutes.some((r) => isActive(r.to));
 
   const nav = [
@@ -242,12 +243,6 @@ export function AppShell() {
       label: "Ersättningskontroll",
       mobileHidden: true,
       Icon: AlertTriangle,
-    },
-    {
-      to: "/smd-leveranscheck",
-      label: "SMD-leveranscheck",
-      mobileHidden: false,
-      Icon: Box,
     },
   ];
 
