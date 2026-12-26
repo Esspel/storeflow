@@ -67,6 +67,7 @@ type SmdOrder = {
   orderId: string;
   externalOrderID: string;
   orderDate: string;
+  deliveryDate: string;
   orderStatus: string;
   status: string;
   orderRows: SmdOrderRow[];
@@ -167,6 +168,10 @@ function parseOrderHistory(response: string): SmdOrder[] {
       orderId: rawOrder.orderId,
       externalOrderID: toDisplayString(rawOrder.externalOrderID, rawOrder.orderId),
       orderDate: toDisplayString(rawOrder.orderDate),
+      deliveryDate: toDisplayString(
+        rawOrder.formattedActualDeliveryDate ?? rawOrder.actualDeliveryDate,
+        String(rawOrder.orderDate ?? ""),
+      ),
       orderStatus: toDisplayString(rawOrder.orderStatus),
       status: toDisplayString(rawOrder.status, rawOrder.orderStatus as string),
       orderRows,
@@ -697,13 +702,9 @@ function SMDLeveransCheckPage() {
       );
     }
 
-    // Fetch the correct image from the product page: a PNG named after the article number
-    const allImgs = Array.from(document.querySelectorAll("img"));
-    const articleImg = allImgs.find((img) => {
-      const src = img.getAttribute("src") || "";
-      return src.includes(row.articleNumber) && src.toLowerCase().endsWith(".png");
-    });
-    const imgSrc = articleImg?.getAttribute("src") || row.imageUrl;
+    // Fetch the correct image from the product page og:image meta property
+    const ogImage = document.querySelector('meta[property="og:image"]')?.getAttribute("content");
+    const imgSrc = ogImage || row.imageUrl;
     if (imgSrc) {
       try {
         const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
