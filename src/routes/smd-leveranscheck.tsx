@@ -1030,16 +1030,6 @@ function SMDLeveransCheckPage() {
 
       if (match.type === "kfp") {
         const unitName = getUnitName(row);
-        const pending: PendingScan = {
-          orderId: selectedOrder,
-          row,
-          code,
-          type: "kfp",
-          currentUnitCount: 0,
-          isRepeat: false,
-        };
-        pendingScanRef.current = pending;
-        setPendingScan(pending);
         setKfpScanPending({ row, code, unitName });
         kfpScanPendingRef.current = { row, code, unitName };
         return;
@@ -1184,6 +1174,110 @@ function SMDLeveransCheckPage() {
           onBack={() => setShowHistory(false)}
           onRetry={() => void loadHistory()}
         />
+      ) : step === 1 ? (
+        <section className="space-y-5">
+          <div>
+            <h2 className="text-xl font-bold">Steg 1: Hämta och välj order</h2>
+            <p className="mb-3 text-sm text-coop-gray-600">
+              Hämta första sidan från SMD och välj sedan ordern som ska kontrolleras. Du kan hämta
+              fler sidor vid behov. Orderlistan sparas för {activeStore.name} så att kontrollen kan
+              fortsätta på en handdator.
+            </p>
+            {extensionStatus === "ready" && (
+              <p className="mb-3 text-sm text-coop-gray-600">
+                Om du ska fortsätta på en handdator: välj ordern och gå vidare här på datorn först.
+                Då hämtas och sparas artikelns EAN-koder.
+              </p>
+            )}
+            {extensionStatus === "missing" ? (
+              <p role="status" className="mb-3 rounded-md border border-coop-gray-300 p-3 text-sm">
+                Nya order hämtas på en dator med Chrome och Intern Proxy Bridge-tillägget. Sparade
+                order kan öppnas och kontrolleras här.
+              </p>
+            ) : extensionStatus === "checking" ? (
+              <p role="status" className="mb-3 text-sm text-coop-gray-600">
+                Kontrollerar SMD-kopplingen …
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={openHistory}
+              className="mb-3 rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
+            >
+              Visa tidigare kontroller
+            </button>
+            <button
+              type="button"
+              onClick={() => void fetchOrderHistory()}
+              disabled={fetchingData || extensionStatus !== "ready" || !activeStoreId}
+              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {fetchingData
+                ? "Hämtar order …"
+                : orderFetched
+                  ? "Hämta första sidan på nytt"
+                  : "Hämta från SMD"}
+            </button>
+            {orderFetched && hasMoreOrderPages && (
+              <button
+                type="button"
+                onClick={() => void fetchOrderHistory(orderPageIndex + 1)}
+                disabled={
+                  fetchingData || extensionStatus !== "ready" || orderRowsStoreId !== activeStoreId
+                }
+                className="ml-2 rounded-md border border-coop-gray-300 px-4 py-2 transition-colors hover:bg-coop-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {fetchingData ? "Hämtar order …" : `Hämta nästa sida (${orderPageIndex + 1})`}
+              </button>
+            )}
+            {orderFetched && !hasMoreOrderPages && (
+              <p role="status" className="mt-2 text-sm text-coop-gray-600">
+                Alla tillgängliga sidor med order har hämtats.
+              </p>
+            )}
+          </div>
+
+          {savedOrdersFetchedAt && (
+            <p role="status" className="text-sm text-coop-gray-600">
+              Den sparade orderlistan hämtades {savedOrdersFetchedAt}.
+            </p>
+          )}
+
+          {orderFetched && orderRows.length === 0 && (
+            <p role="status" className="rounded-md border border-coop-gray-300 p-4 text-sm">
+              Inga order hittades i den senast hämtade SMD-orderhistoriken.
+            </p>
+          )}
+
+          {orderFetched && orderRows.length > 0 && (
+            <div>
+              <label htmlFor="smd-order" className="mb-1 block text-sm font-medium">
+                Välj order
+              </label>
+              <select
+                id="smd-order"
+                value={selectedOrder}
+                onChange={(event) => setSelectedOrder(event.target.value)}
+                className="mb-3 w-full rounded-md border border-coop-gray-300 p-2"
+              >
+                <option value="">Välj en order</option>
+                {orderRows.map((order) => (
+                  <option key={order.orderId} value={order.orderId}>
+                    {order.externalOrderID} — {order.orderStatus} ({order.orderDate})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void prepareOrder()}
+                disabled={!selectedOrder || preparingOrder}
+                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {preparingOrder ? "Förbereder order …" : "Nästa: kontrollera leveransen"}
+              </button>
+            </div>
+          )}
+        </section>
       ) : step === 3 ? (
         <section className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">

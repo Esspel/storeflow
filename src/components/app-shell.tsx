@@ -244,6 +244,12 @@ export function AppShell() {
       mobileHidden: true,
       Icon: AlertTriangle,
     },
+    {
+      to: "/smd-leveranscheck",
+      label: "SMD-leveranscheck",
+      mobileHidden: true,
+      Icon: Box,
+    },
   ];
 
   const visibleNav = nav.filter((item) => item.to === "/" || !isPageHidden(user, item.to));
