@@ -704,7 +704,7 @@ function SMDLeveransCheckPage() {
 
     // Fetch the correct image from the product page og:image meta property
     const ogImage = document.querySelector('meta[property="og:image"]')?.getAttribute("content");
-    const imgSrc = ogImage || row.imageUrl;
+    const imgSrc = ogImage;
     if (imgSrc) {
       try {
         const imgUrl = new URL(imgSrc, "https://www.smdlogistics.se").toString();
@@ -1524,7 +1524,7 @@ function SMDLeveransCheckPage() {
                 const hasEan = Object.values(productLookup).some(
                   (match) => match?.articleNumber === row.articleNumber,
                 );
-                const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
+                const imageUrl = productImages[row.articleNumber] ?? null;
 
                 return (
                   <div
@@ -1632,7 +1632,7 @@ function SMDLeveransCheckPage() {
                   const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
                   const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
                   const unitName = getUnitName(row);
-                  const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
+                  const imageUrl = productImages[row.articleNumber] ?? null;
 
                   return (
                     <div key={row.articleNumber} className="p-3 flex gap-3">
@@ -1710,7 +1710,7 @@ function SMDLeveransCheckPage() {
                     const key = `${selectedOrder}-${row.articleNumber}`;
                     const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
                     const unitName = getUnitName(row);
-                    const imageUrl = productImages[row.articleNumber] ?? getProductImageUrl(row);
+                    const imageUrl = productImages[row.articleNumber] ?? null;
 
                     return (
                       <div key={row.articleNumber} className="p-3 flex gap-3">
