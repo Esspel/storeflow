@@ -7,10 +7,10 @@
     "cookies"
   ],
   "host_permissions": [
-    "http://s4r.sap.coop.se",
-    "https://s4r.sap.coop.se",
-    "http://www.smdlogistics.se",
-    "https://www.smdlogistics.se"
+    "http://s4r.sap.coop.se/*",
+    "https://s4r.sap.coop.se/*",
+    "http://www.smdlogistics.se/*",
+    "https://www.smdlogistics.se/*"
   ],
   "background": {
     "service_worker": "background.js"
