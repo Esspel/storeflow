@@ -154,7 +154,7 @@ export function SmdLeveranscheckHistory({
         "Artikel",
         "Enligt SMD (DFP)",
         "Skannat DFP",
-        "Skannat KFP",
+        "Skannat k-pack",
         "Skannat DFP-ekvivalent",
         "Avvikelse (DFP)",
         "Kontrollstatus",
@@ -193,7 +193,7 @@ export function SmdLeveranscheckHistory({
         "Nettoavvikelse (DFP-ekvivalent)",
         "Samlad avvikelse (DFP-ekvivalent)",
         "Skannat DFP",
-        "Skannat KFP",
+        "Skannat k-pack",
         "Ej kontrollerade rader",
         "Kan inte jämföras",
         "SMD-mängd saknas",
@@ -225,7 +225,7 @@ export function SmdLeveranscheckHistory({
           <h2 className="text-xl font-bold">Tidigare leveranskontroller</h2>
           <p className="text-sm text-coop-gray-600">
             Orderdatum och skannade antal för {storeName}. Jämförelser visas i DFP-ekvivalenter där
-            SMD anger en KFP-omräkning.
+            SMD anger en k-pack-omräkning.
           </p>
         </div>
         <button
@@ -396,7 +396,7 @@ export function SmdLeveranscheckHistory({
                     <th className="border p-2 text-center">Nettoavvikelse (DFP-ekv.)</th>
                     <th className="border p-2 text-center">Samlad avvikelse (DFP-ekv.)</th>
                     <th className="border p-2 text-center">Skannat DFP</th>
-                    <th className="border p-2 text-center">Skannat KFP</th>
+                    <th className="border p-2 text-center">Skannat k-pack</th>
                     <th className="border p-2 text-center">Ej kontrollerat</th>
                     <th className="border p-2 text-center">Omräkning saknas</th>
                     <th className="border p-2 text-center">SMD-mängd saknas</th>
@@ -483,7 +483,8 @@ export function SmdLeveranscheckHistory({
                           {line.expectedDfp === null ? "Uppgift saknas" : line.expectedDfp}
                         </td>
                         <td className="border p-2 text-center">
-                          {formatAmount(line.scannedDfp)} DFP + {formatAmount(line.scannedKfp)} KFP
+                          {formatAmount(line.scannedDfp)} DFP + {formatAmount(line.scannedKfp)}{" "}
+                          k-pack
                         </td>
                         <td className="border p-2 text-center">
                           {line.differenceDfp === null ? "–" : formatAmount(line.differenceDfp)}
@@ -532,8 +533,8 @@ export function SmdLeveranscheckHistory({
                         jämförda rader: {formatAmount(delivery.expectedComparableDfp)} DFP ·
                         Jämförbart skannat: {formatAmount(delivery.actualComparableDfpEquivalent)}{" "}
                         DFP-ekv. · Fysiskt skannat: {formatAmount(delivery.scannedDfp)} DFP +{" "}
-                        {formatAmount(delivery.scannedKfp)} KFP · {delivery.uncomparableCount} rader
-                        kan inte jämföras.
+                        {formatAmount(delivery.scannedKfp)} k-pack · {delivery.uncomparableCount}{" "}
+                        rader kan inte jämföras.
                       </p>
                       <div className="overflow-x-auto">
                         <table className="w-full border-collapse text-sm">
@@ -542,7 +543,7 @@ export function SmdLeveranscheckHistory({
                               <th className="border p-2 text-left">Artikel</th>
                               <th className="border p-2 text-center">Enligt SMD (DFP)</th>
                               <th className="border p-2 text-center">Skannat DFP</th>
-                              <th className="border p-2 text-center">Skannat KFP</th>
+                              <th className="border p-2 text-center">Skannat k-pack</th>
                               <th className="border p-2 text-center">Avvikelse (DFP-ekv.)</th>
                               <th className="border p-2 text-left">Status</th>
                             </tr>

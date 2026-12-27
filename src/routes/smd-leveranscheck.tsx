@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
-import { ChevronDown, ChevronUp } from "@/components/icons";
+import { ChevronDown, ChevronUp, Camera } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 import { SmdLeveranscheckHistory } from "@/components/smd-leveranscheck-history";
 import {
@@ -26,6 +26,10 @@ import {
   type SmdScanUnit,
 } from "@/lib/smd-leveranscheck";
 import type { SmdHistoryCheck, SmdHistoryOrder } from "@/lib/smd-leveranscheck-history";
+
+const CameraScanner = React.lazy(() =>
+  import("@/components/camera-scanner").then((m) => ({ default: m.CameraScanner })),
+);
 
 export const Route = createFileRoute("/smd-leveranscheck")({
   component: SMDLeveransCheckPage,
@@ -257,7 +261,8 @@ function formatScanned(totals: ScanTotals, row: SmdOrderRow): string {
     parts.push(`${totals.dfp} ${plural}`);
   }
   if (totals.kfp > 0) {
-    parts.push(`${totals.kfp} KFP`);
+    const plural = totals.kfp === 1 ? "k-pack" : "k-pack";
+    parts.push(`${totals.kfp} ${plural}`);
   }
   return parts.length > 0 ? parts.join(" + ") : "–";
 }
@@ -309,6 +314,8 @@ function SMDLeveransCheckPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [notDeliveredExpanded, setNotDeliveredExpanded] = useState(false);
+  const [nonDoneExpanded, setNonDoneExpanded] = useState(true);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const activeStoreId = activeStore?.id ?? null;
 
   const getAudioContext = () => {
@@ -431,6 +438,8 @@ function SMDLeveransCheckPage() {
         setSearchQuery("");
         setCompletedExpanded(false);
         setNotDeliveredExpanded(false);
+        setNonDoneExpanded(true);
+        setCameraOpen(false);
         setLastScanned(null);
         if (!data) {
           setOrderRows([]);
@@ -841,7 +850,10 @@ function SMDLeveransCheckPage() {
       setSearchQuery("");
       setCompletedExpanded(false);
       setNotDeliveredExpanded(false);
+      setNonDoneExpanded(true);
+      setCameraOpen(false);
       setLastScanned(null);
+
       console.info("[SMD-leveranscheck] Orderkontrollen är förberedd.", {
         orderId: selectedOrder,
         articleCount: order.orderRows.length,
@@ -1008,7 +1020,7 @@ function SMDLeveransCheckPage() {
         articleNumber: pending.row.articleNumber,
         unitQuantity: pending.row.unitQuantity,
       });
-      toast.info("KFP har registrerats separat", {
+      toast.info("k-pack har registrerats separat", {
         description:
           "Orderinformationen saknar omräkning för denna artikel. Kontrollera mängden manuellt.",
       });
@@ -1194,7 +1206,7 @@ function SMDLeveransCheckPage() {
         issues.push(`Överskott ${(scannedDfp - expected).toFixed(2)} ${getUnitName(row)}`);
       }
       if (totals.kfp > 0 && !kfpPerDfp) {
-        issues.push("KFP-omräkning saknas");
+        issues.push("k-pack-omräkning saknas");
       }
       return issues.length > 0 ? { row, issues } : null;
     })
@@ -1344,7 +1356,7 @@ function SMDLeveransCheckPage() {
                 type="button"
                 onClick={() => void prepareOrder()}
                 disabled={!selectedOrder || preparingOrder}
-className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {preparingOrder ? "Förbereder order …" : "Nästa: kontrollera leveransen"}
               </button>
@@ -1460,6 +1472,9 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                   Klar
                 </button>
               )}
+              <div className="hidden md:inline-block">
+                <BarcodeScanButton onScan={handleScan} />
+              </div>
             </div>
           </div>
 
@@ -1489,137 +1504,18 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
             </div>
           )}
 
-          {/* Search / filter */}
-          <div className="rounded-md border border-coop-gray-300 p-3">
-            <label
-              htmlFor="smd-scan-search"
-              className="mb-1 block text-xs font-medium text-coop-gray-600"
-            >
-              Sök artikel eller artikelnummer
-            </label>
-            <input
-              id="smd-scan-search"
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Sök…"
-              className="w-full rounded-md border border-coop-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-green-600"
-            />
-          </div>
-
-          <div className="flex items-center gap-3">
-            <BarcodeScanButton onScan={handleScan} />
-          </div>
-
-          {/* Active cards */}
-          {activeCards.length > 0 ? (
-            <div className="grid gap-3">
-              {activeCards.map((row) => {
-                const key = `${selectedOrder}-${row.articleNumber}`;
-                const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
-                const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
-                const unitName = getUnitName(row);
-                const hasEan = Object.values(productLookup).some(
-                  (match) => match?.articleNumber === row.articleNumber,
-                );
-                const imageUrl = productImages[row.articleNumber] ?? null;
-
-                return (
-                  <div
-                    key={row.articleNumber}
-                    className="rounded-xl border border-coop-gray-200 bg-white p-3 shadow-sm"
-                  >
-                    <div className="flex gap-3">
-                      {imageUrl ? (
-                        <img
-                          src={imageUrl}
-                          alt={row.name}
-                          className="shrink-0 rounded-lg w-16 h-16 object-contain border border-coop-gray-200 bg-white"
-                          onError={(e) => {
-                            const target = e.currentTarget;
-                            target.style.display = "none";
-                            const fallback = target.nextElementSibling as HTMLElement | null;
-                            if (fallback) fallback.style.display = "flex";
-                          }}
-                        />
-                      ) : null}
-                      {!imageUrl || true ? (
-                        <div
-                          className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-600 text-xs"
-                          style={{ display: imageUrl ? "none" : "flex" }}
-                        >
-                          Foto saknas
-                        </div>
-                      ) : null}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-semibold text-coop-gray-900">{row.name}</span>
-                          <span className="text-xs text-coop-gray-600">{row.articleNumber}</span>
-                        </div>
-                        <p className="text-xs text-coop-gray-600">
-                          {row.unitQuantity ? `Förpackning: ${row.unitQuantity}` : ""}
-                        </p>
-                        {!hasEan && (
-                          <p className="mt-0.5 text-xs font-medium text-red-700">EAN-kod saknas</p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs font-medium text-coop-gray-600">Skannat:</span>
-                        <span className="text-lg font-bold text-coop-gray-900">
-                          {formatScanned(totals, row)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => removeScanUnit(row, "dfp", unitName)}
-                          disabled={totals.dfp <= 0 && totals.kfp <= 0}
-                          className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                          aria-label="Minska antal"
-                        >
-                          −
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => addScanUnit(row, "dfp", unitName)}
-                          className="flex h-11 w-11 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
-                          aria-label="Öka antal"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 text-xs text-coop-gray-500">
-                      {row.deliveredAmount === null
-                        ? "Levererad enligt SMD: uppgift saknas"
-                        : `Förväntat: ${row.deliveredAmount} ${unitName}`}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="rounded-md border border-coop-gray-300 p-4 text-sm text-center text-coop-gray-600">
-              Inga återstående artiklar att skanna.
-            </p>
-          )}
-
           {/* Färdiga section */}
           <div className="rounded-xl border border-coop-gray-200 bg-white overflow-hidden shadow-sm">
             <button
               type="button"
               onClick={() => setCompletedExpanded((v) => !v)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-coop-gray-600 hover:bg-coop-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-base font-medium text-coop-gray-900 hover:bg-coop-gray-50"
               aria-expanded={completedExpanded}
             >
               {completedExpanded ? (
-                <ChevronUp className="h-4 w-4 shrink-0" />
+                <ChevronUp className="h-5 w-5 shrink-0" />
               ) : (
-                <ChevronDown className="h-4 w-4 shrink-0" />
+                <ChevronDown className="h-5 w-5 shrink-0" />
               )}
               Färdiga ({completedCards.length})
             </button>
@@ -1638,32 +1534,34 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                         <img
                           src={imageUrl}
                           alt={row.name}
-                          className="shrink-0 rounded-lg w-12 h-12 object-contain border border-coop-gray-200 bg-white"
+                          className="shrink-0 rounded-lg w-16 h-16 object-contain border border-coop-gray-200 bg-white"
                         />
                       ) : (
-                        <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-400 text-xs">
+                        <div className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-900 text-sm">
                           –
                         </div>
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-1">
-                          <span className="font-medium text-emerald-900">{row.name}</span>
-                          <span className="text-xs text-emerald-800">{row.articleNumber}</span>
+                          <span className="font-semibold text-emerald-900 text-base">
+                            {row.name}
+                          </span>
+                          <span className="text-sm text-emerald-800">{row.articleNumber}</span>
                         </div>
-                        <p className="text-xs text-emerald-800">{formatScanned(totals, row)}</p>
+                        <p className="text-sm text-emerald-800">{formatScanned(totals, row)}</p>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => removeScanUnit(row, "dfp", unitName)}
-                          className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100"
+                          className="flex h-12 w-12 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-1000 hover:bg-coop-gray-100"
                         >
                           −
                         </button>
                         <button
                           type="button"
                           onClick={() => addScanUnit(row, "dfp", unitName)}
-                          className="flex h-11 w-11 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
+                          className="flex h-12 w-12 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
                         >
                           +
                         </button>
@@ -1675,30 +1573,19 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
             )}
           </div>
 
-          {/* Floating Klar button for mobile */}
-          {allDeliverableCompleted && deliverableRows.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setStep(3)}
-              className="fixed bottom-20 right-4 z-20 rounded-full bg-green-600 px-6 py-3 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
-            >
-              Klar
-            </button>
-          )}
-
           {/* Ej levererat enligt SMD section */}
           {notDeliveredRows.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 overflow-hidden shadow-sm">
               <button
                 type="button"
                 onClick={() => setNotDeliveredExpanded((v) => !v)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-amber-800 hover:bg-amber-100"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-base font-medium text-amber-900 hover:bg-amber-100"
                 aria-expanded={notDeliveredExpanded}
               >
                 {notDeliveredExpanded ? (
-                  <ChevronUp className="h-4 w-4 shrink-0" />
+                  <ChevronUp className="h-5 w-5 shrink-0" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 shrink-0" />
+                  <ChevronDown className="h-5 w-5 shrink-0" />
                 )}
                 Ej levererat enligt SMD ({notDeliveredRows.length})
               </button>
@@ -1716,19 +1603,19 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                           <img
                             src={imageUrl}
                             alt={row.name}
-                            className="shrink-0 rounded-lg w-12 h-12 object-contain border border-amber-200 bg-white"
+                            className="shrink-0 rounded-lg w-16 h-16 object-contain border border-amber-200 bg-white"
                           />
                         ) : (
-                          <div className="shrink-0 flex h-12 w-12 items-center justify-center rounded-lg border border-amber-200 bg-amber-100 text-amber-400 text-xs">
+                          <div className="shrink-0 flex h-16 w-16 items-center justify-center rounded-lg border border-amber-200 bg-amber-100 text-amber-900 text-sm">
                             –
                           </div>
                         )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-baseline gap-1">
-                            <span className="font-medium text-amber-900">{row.name}</span>
-                            <span className="text-xs text-amber-800">{row.articleNumber}</span>
+                            <span className="font-medium text-amber-900 text-base">{row.name}</span>
+                            <span className="text-sm text-amber-800">{row.articleNumber}</span>
                           </div>
-                          <p className="text-xs text-amber-800">
+                          <p className="text-sm text-amber-800">
                             Ej levererad enligt SMD · skannat: {formatScanned(totals, row)}
                           </p>
                         </div>
@@ -1736,14 +1623,14 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                           <button
                             type="button"
                             onClick={() => removeScanUnit(row, "dfp", unitName)}
-                            className="flex h-11 w-11 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-900 hover:bg-coop-gray-100"
+                            className="flex h-12 w-12 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-1000 hover:bg-coop-gray-100"
                           >
                             −
                           </button>
                           <button
                             type="button"
                             onClick={() => addScanUnit(row, "dfp", unitName)}
-                            className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-600 text-base font-bold text-white hover:bg-amber-700"
+                            className="flex h-12 w-12 items-center justify-center rounded-md bg-amber-600 text-base font-bold text-white hover:bg-amber-700"
                           >
                             +
                           </button>
@@ -1754,6 +1641,183 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                 </div>
               )}
             </div>
+          )}
+
+          {/* Search / filter */}
+          <div className="rounded-md border border-coop-gray-300 p-3">
+            <label
+              htmlFor="smd-scan-search"
+              className="mb-1 block text-sm font-medium text-coop-gray-900"
+            >
+              Sök artikel eller artikelnummer
+            </label>
+            <input
+              id="smd-scan-search"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Sök…"
+              className="w-full rounded-md border border-coop-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-green-600"
+            />
+          </div>
+
+          {/* Icke klara artiklar (collapsible) */}
+          <div className="rounded-xl border border-coop-gray-200 bg-white overflow-hidden shadow-sm">
+            <button
+              type="button"
+              onClick={() => setNonDoneExpanded((v) => !v)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-base font-medium text-coop-gray-900 hover:bg-coop-gray-50"
+              aria-expanded={nonDoneExpanded}
+            >
+              {nonDoneExpanded ? (
+                <ChevronUp className="h-5 w-5 shrink-0" />
+              ) : (
+                <ChevronDown className="h-5 w-5 shrink-0" />
+              )}
+              Icke klara ({activeCards.length})
+            </button>
+            {nonDoneExpanded && (
+              <div className="divide-y border-t border-coop-gray-200">
+                {activeCards.length > 0 ? (
+                  <div className="grid gap-3">
+                    {activeCards.map((row) => {
+                      const key = `${selectedOrder}-${row.articleNumber}`;
+                      const totals = scannedAmounts[key] ?? { dfp: 0, kfp: 0 };
+                      const kfpPerDfp = getKfpPerDfp(row.unitQuantity);
+                      const unitName = getUnitName(row);
+                      const hasEan = Object.values(productLookup).some(
+                        (match) => match?.articleNumber === row.articleNumber,
+                      );
+                      const imageUrl = productImages[row.articleNumber] ?? null;
+
+                      return (
+                        <div
+                          key={row.articleNumber}
+                          className="rounded-xl border border-coop-gray-200 bg-white p-3 shadow-sm"
+                        >
+                          <div className="flex gap-3">
+                            {imageUrl ? (
+                              <img
+                                src={imageUrl}
+                                alt={row.name}
+                                className="shrink-0 rounded-lg w-20 h-20 object-contain border border-coop-gray-200 bg-white"
+                                onError={(e) => {
+                                  const target = e.currentTarget;
+                                  target.style.display = "none";
+                                  const fallback = target.nextElementSibling as HTMLElement | null;
+                                  if (fallback) fallback.style.display = "flex";
+                                }}
+                              />
+                            ) : null}
+                            {!imageUrl || true ? (
+                              <div
+                                className="shrink-0 flex h-20 w-20 items-center justify-center rounded-lg border border-coop-gray-200 bg-coop-gray-100 text-coop-gray-900 text-sm"
+                                style={{ display: imageUrl ? "none" : "flex" }}
+                              >
+                                Foto saknas
+                              </div>
+                            ) : null}
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-baseline gap-1">
+                                <span className="font-semibold text-coop-gray-1000 text-base">
+                                  {row.name}
+                                </span>
+                                <span className="text-sm text-coop-gray-900">
+                                  {row.articleNumber}
+                                </span>
+                              </div>
+                              <p className="text-sm text-coop-gray-900">
+                                {row.unitQuantity ? `Förpackning: ${row.unitQuantity}` : ""}
+                              </p>
+                              {!hasEan && (
+                                <p className="mt-0.5 text-sm font-medium text-red-700">
+                                  EAN-kod saknas
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1">
+                              <span className="text-sm font-medium text-coop-gray-900">
+                                Skannat:
+                              </span>
+                              <span className="text-lg font-bold text-coop-gray-1000">
+                                {formatScanned(totals, row)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => removeScanUnit(row, "dfp", unitName)}
+                                disabled={totals.dfp <= 0 && totals.kfp <= 0}
+                                className="flex h-12 w-12 items-center justify-center rounded-md border border-coop-gray-300 bg-white text-base font-bold text-coop-gray-1000 hover:bg-coop-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                aria-label="Minska antal"
+                              >
+                                −
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => addScanUnit(row, "dfp", unitName)}
+                                className="flex h-12 w-12 items-center justify-center rounded-md bg-green-600 text-base font-bold text-white hover:bg-green-700"
+                                aria-label="Öka antal"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 text-sm text-coop-gray-900">
+                            {row.deliveredAmount === null
+                              ? "Levererad enligt SMD: uppgift saknas"
+                              : `Förväntat: ${row.deliveredAmount} ${unitName}`}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-coop-gray-300 p-4 text-sm text-center text-coop-gray-900">
+                    Inga återstående artiklar att skanna.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Floating Klar button for mobile */}
+          {allDeliverableCompleted && deliverableRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="fixed bottom-20 right-4 z-20 rounded-full bg-green-600 px-6 py-3 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
+            >
+              Klar
+            </button>
+          )}
+
+          {/* Floating kamera-knapp för mobile, bredvid Klar */}
+          {allDeliverableCompleted && deliverableRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCameraOpen(true)}
+              className="fixed bottom-20 right-20 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
+              aria-label="Scanna med kamera"
+              title="Scanna med kamera"
+            >
+              <Camera className="h-6 w-6" />
+              {cameraOpen && (
+                <React.Suspense fallback={null}>
+                  <CameraScanner
+                    onScan={(code) => {
+                      setCameraOpen(false);
+                      handleScan(code);
+                    }}
+                    onClose={() => setCameraOpen(false)}
+                  />
+                </React.Suspense>
+              )}
+            </button>
           )}
         </section>
       )}
@@ -1872,7 +1936,7 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
         <Dialog open onOpenChange={closeKfpDialog}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Skannad KFP</DialogTitle>
+              <DialogTitle>Skannad k-pack</DialogTitle>
               <DialogDescription>
                 Hur vill du registrera {kfpScanPending.row.name}?
               </DialogDescription>
@@ -1886,7 +1950,7 @@ className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:
                 }}
                 className="w-full rounded-md border border-coop-gray-300 px-4 py-2 text-sm hover:bg-coop-gray-100"
               >
-                Lös KFP (+1 KFP)
+                Lös k-pack (+1 k-pack)
               </button>
               <button
                 type="button"
