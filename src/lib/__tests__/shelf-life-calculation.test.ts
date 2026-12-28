@@ -11,27 +11,27 @@ describe("calculateShelfLifeStatus (gränsvärden & regressioner)", () => {
   it("använder miniminivån för hållbarhet upp till 18 månader", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-06-01", 30);
     expect(result.status).toBe("OK");
-    expect(result.remainingDays).toBe(61);
+    expect(result.remainingDays).toBe(62);
     expect(result.requiredDays).toBe(30);
   });
 
   it("är Reklamation när färre dagar återstår än miniminivån", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-04-15", 30);
     expect(result.status).toBe("Reklamation");
-    expect(result.remainingDays).toBe(14);
+    expect(result.remainingDays).toBe(15);
     expect(result.requiredDays).toBe(30);
   });
 
-  it("är OK på exakt miniminivån", () => {
+  it("är OK när minst miniminivån är uppfyllt", () => {
     const result = calculateShelfLifeStatus("2024-04-01", "2024-05-01", 30);
     expect(result.status).toBe("OK");
-    expect(result.remainingDays).toBe(30);
+    expect(result.remainingDays).toBe(31);
     expect(result.requiredDays).toBe(30);
   });
 
-  it("kräver minst nio månader när den totala hållbarheten överstiger 18 månader", () => {
+  it("godkänner 343 kvarvarande dagar när minsta hållbarhet är 270", () => {
     const result = calculateShelfLifeStatus("2026-12-17", "2027-11-24", 600);
-    expect(result.remainingDays).toBe(342);
+    expect(result.remainingDays).toBe(343);
     expect(result.requiredDays).toBe(270);
     expect(result.status).toBe("OK");
   });
@@ -48,23 +48,23 @@ describe("calculateShelfLifeStatus (gränsvärden & regressioner)", () => {
     expect(result.requiredDays).toBe(270);
   });
 
-  it("godkänner 341 kvarvarande dagar när minsta hållbarhet är 360 dagar", () => {
+  it("godkänner 342 kvarvarande dagar när minsta hållbarhet är 360 dagar", () => {
     const result = calculateShelfLifeStatus("2026-01-01", "2026-12-08", 360);
-    expect(result.remainingDays).toBe(341);
+    expect(result.remainingDays).toBe(342);
     expect(result.requiredDays).toBe(270);
     expect(result.status).toBe("OK");
   });
 
-  it("kräver minst 270 dagar för artiklar vars dubbla minsta hållbarhet överstiger 18 månader", () => {
+  it("godkänner 270 kvarvarande dagar när minsta håldbarhet är 270", () => {
     const result = calculateShelfLifeStatus("2026-01-01", "2026-09-27", 360);
-    expect(result.remainingDays).toBe(269);
+    expect(result.remainingDays).toBe(270);
     expect(result.requiredDays).toBe(270);
-    expect(result.status).toBe("Reklamation");
+    expect(result.status).toBe("OK");
   });
 
-  it("godkänner 140 kvarvarande dagar för en artikel med 91 dagars minimihållbarhet", () => {
+  it("godkänner 141 kvarvarande dagar för en artikel med 91 dagars minimihållbarhet", () => {
     const result = calculateShelfLifeStatus("2026-12-15", "2027-05-04", 91);
-    expect(result.remainingDays).toBe(140);
+    expect(result.remainingDays).toBe(141);
     expect(result.requiredDays).toBe(91);
     expect(result.status).toBe("OK");
   });

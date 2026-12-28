@@ -67,6 +67,8 @@ export function isLongShelfLifeArticle(
  * - Total shelf life is estimated as twice the minimum shelf life at delivery.
  * - Up to 18 months: require the minimum shelf life value.
  * - Over 18 months: require at least 9 months remaining.
+ * - The delivery date counts as the first consumption day, so
+ *   remainingDays is the raw day difference plus one.
  * If either date is missing, treats as Reklamation (for UI purposes).
  */
 export function calculateShelfLifeStatus(
@@ -124,7 +126,9 @@ export function calculateShelfLifeStatus(
   }
 
   const msPerDay = 1000 * 60 * 60 * 24;
-  const remainingDays = Math.floor((bestBeforeMs - deliveryMs) / msPerDay);
+  // Coop rule: the delivery date counts as the first consumption day,
+  // so add one to the raw day difference.
+  const remainingDays = Math.floor((bestBeforeMs - deliveryMs) / msPerDay) + 1;
 
   return {
     remainingDays,
