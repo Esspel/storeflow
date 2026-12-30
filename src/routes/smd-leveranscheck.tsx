@@ -316,6 +316,13 @@ function SMDLeveransCheckPage() {
   const [notDeliveredExpanded, setNotDeliveredExpanded] = useState(false);
   const [nonDoneExpanded, setNonDoneExpanded] = useState(true);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [showScanConfirm, setShowScanConfirm] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
   const activeStoreId = activeStore?.id ?? null;
 
   const getAudioContext = () => {
@@ -1785,23 +1792,23 @@ function SMDLeveransCheckPage() {
             )}
           </div>
 
-          {/* Floating Klar button for mobile */}
-          {allDeliverableCompleted && deliverableRows.length > 0 && (
+          {/* Floating Klar button - desktop only, alltid enabled */}
+          {step === 2 && !isMobile && (
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="fixed bottom-20 right-4 z-20 rounded-full bg-green-600 px-6 py-3 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
+              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
             >
               Klar
             </button>
           )}
 
-          {/* Floating kamera-knapp för mobile, bredvid Klar */}
-          {allDeliverableCompleted && deliverableRows.length > 0 && (
+          {/* Floating kamera-knapp - alltid synlig under Steg 2 på mobile */}
+          {step === 2 && isMobile && (
             <button
               type="button"
               onClick={() => setCameraOpen(true)}
-              className="fixed bottom-20 right-20 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-lg transition-colors hover:bg-green-700 md:hidden"
+              className="fixed bottom-20 right-20 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-lg transition-colors hover:bg-green-700"
               aria-label="Scanna med kamera"
               title="Scanna med kamera"
             >
@@ -1819,7 +1826,69 @@ function SMDLeveransCheckPage() {
               )}
             </button>
           )}
+
+          {/* Static Klar button - desktop only, alltid enabled */}
+          {step === 2 && !isMobile && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!allDeliverableCompleted) {
+                  setShowScanConfirm(true);
+                } else {
+                  setStep(3);
+                }
+              }}
+              className="fixed bottom-20 right-20 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-lg transition-colors hover:bg-green-700"
+            >
+              Klar
+            </button>
+          )
+
+          {/* Barcode scan button on desktop */}
+          {step === 2 && !isMobile && (
+            <div className="hidden md:inline-block">
+              <BarcodeScanButton onScan={handleScan} />
+            </div>
+          )}
         </section>
+      )}
+
+      {/* Confirmation dialog for incomplete scan when Klar clicked */}
+      {showScanConfirm && (
+        <Dialog open onOpenChange={(open) => {
+          if (!open) {
+            setShowScanConfirm(false);
+            setStep(3);
+          }
+        }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Skanning inte full</DialogTitle>
+            <DialogDescription>
+              {allDeliverableCompleted ? "Alla artiklar har skannats" : `${deliverableRows.filter((row) => !isCompleted(row, scannedAmounts[`${selectedOrder}-${row.articleNumber}`] ?? { dfp: 0, kfp: 0 })).length} artiklar kvar att skanna`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => {
+                setShowScanConfirm(false);
+                setStep(3);
+              }}
+              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
+            >
+              Bekräfta
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowScanConfirm(false)}
+              className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm text-coop-gray-600 hover:bg-coop-gray-100"
+            >
+              Avbryt
+            </button>
+          </DialogFooter>
+        </DialogContent>
+        </Dialog>
       )}
 
       <Dialog

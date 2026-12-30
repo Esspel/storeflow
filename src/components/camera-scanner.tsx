@@ -253,7 +253,7 @@ export function CameraScanner({ onScan, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex flex-col bg-coop-svart">
+    <div className="fixed inset-0 z-[9999] bg-coop-svart/80 backdrop-blur-sm safe-area-inset:top safe-area-inset-bottom">
       <video
         ref={videoRef}
         muted
@@ -311,8 +311,8 @@ export function CameraScanner({ onScan, onClose }: Props) {
         ))}
       </div>
 
-      {/* Header */}
-      <div className="relative z-10 flex items-center justify-between px-5 pt-12 pb-4 pt-safe">
+      {/* Header with close button */}
+      <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
         <button
           onClick={() => {
             stopStream();
