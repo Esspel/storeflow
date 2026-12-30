@@ -8,6 +8,7 @@ import {
   UserRound,
   ShoppingCart,
   RefreshCw,
+  Box,
 } from "@/components/icons";
 import type { IconComponent } from "@/components/icons";
 
@@ -138,6 +139,20 @@ function HubPage() {
                 icon={CalendarDays}
                 title="Schema"
                 desc="Skiftöversikt"
+                tone="primary"
+              />
+            </ErrorBoundary>
+          )}
+          {!isPageHidden(user, "/smd-leveranscheck") && (
+            <ErrorBoundary
+              section="SMD-leveranscheck"
+              fallback={<WidgetFallback name="SMD-leveranscheck" />}
+            >
+              <QuickCard
+                to="/smd-leveranscheck"
+                icon={Camera}
+                title="SMD-leveranscheck"
+                desc="Leveranskontroll"
                 tone="primary"
               />
             </ErrorBoundary>

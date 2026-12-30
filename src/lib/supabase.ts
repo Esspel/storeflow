@@ -62,6 +62,7 @@ export const HIDEABLE_PAGES: { path: string; label: string }[] = [
   { path: "/ersattningcheck", label: "Ersättningskontroll" },
   { path: "/butiksregister", label: "Butiksregister" },
   { path: "/installningar", label: "Inställningar" },
+  { path: "/smd-leveranscheck", label: "SMD-leveranscheck" },
 ];
 
 export function isPageHidden(user: AppUser | null | undefined, path: string): boolean {
