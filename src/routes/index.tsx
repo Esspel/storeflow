@@ -9,8 +9,6 @@ import {
   ShoppingCart,
   RefreshCw,
   Box,
-  MapPin,
-  X,
 } from "@/components/icons";
 import type { IconComponent } from "@/components/icons";
 
@@ -180,35 +178,6 @@ function HubPage() {
                 tone="destructive"
               />
             </ErrorBoundary>
-          )}
-          {!isPageHidden(user, "/mallar") && (
-            <div className="hidden sm:block">
-              <ErrorBoundary section="Mallar" fallback={<WidgetFallback name="Mallar" />}>
-                <QuickCard
-                  to="/mallar"
-                  icon={MapPin}
-                  title="Mallar"
-                  desc="Butiksnummer (mallar)"
-                  tone="info"
-                />
-              </ErrorBoundary>
-            </div>
-          )}
-          {!isPageHidden(user, "/ersattningcheck") && (
-            <div className="hidden sm:block">
-              <ErrorBoundary
-                section="Ersättningskontroll"
-                fallback={<WidgetFallback name="Ersättningskontroll" />}
-              >
-                <QuickCard
-                  to="/ersattningcheck"
-                  icon={X}
-                  title="Ersättningskontroll"
-                  desc="SAP-artikeldatabasering"
-                  tone="primary"
-                />
-              </ErrorBoundary>
-            </div>
           )}
         </div>
       </div>

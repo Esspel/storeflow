@@ -2617,16 +2617,14 @@ function SchemaPage() {
               : "Leveransplan saknas för denna vecka. Kontakta din chef för information om leveranser."}
           </p>
           {isAdmin && (
-            <div className="hidden sm:block">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="ml-auto h-7 text-xs text-coop-orange-800 hover:bg-coop-orange-200 dark:text-coop-orange-500 dark:hover:bg-coop-orange-900/40"
-                onClick={() => setImportDialogOpen(true)}
-              >
-                Importera
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto h-7 text-xs text-coop-orange-800 hover:bg-coop-orange-200 dark:text-coop-orange-500 dark:hover:bg-coop-orange-900/40"
+              onClick={() => setImportDialogOpen(true)}
+            >
+              Importera
+            </Button>
           )}
         </div>
       )}
