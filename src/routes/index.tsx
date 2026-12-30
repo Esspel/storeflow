@@ -182,29 +182,33 @@ function HubPage() {
             </ErrorBoundary>
           )}
           {!isPageHidden(user, "/mallar") && (
-            <ErrorBoundary section="Mallar" fallback={<WidgetFallback name="Mallar" />}>
-              <QuickCard
-                to="/mallar"
-                icon={MapPin}
-                title="Mallar"
-                desc="Butiksnummer (mallar)"
-                tone="info"
-              />
-            </ErrorBoundary>
+            <div className="hidden sm:block">
+              <ErrorBoundary section="Mallar" fallback={<WidgetFallback name="Mallar" />}>
+                <QuickCard
+                  to="/mallar"
+                  icon={MapPin}
+                  title="Mallar"
+                  desc="Butiksnummer (mallar)"
+                  tone="info"
+                />
+              </ErrorBoundary>
+            </div>
           )}
           {!isPageHidden(user, "/ersattningcheck") && (
-            <ErrorBoundary
-              section="Ersättningskontroll"
-              fallback={<WidgetFallback name="Ersättningskontroll" />}
-            >
-              <QuickCard
-                to="/ersattningcheck"
-                icon={X}
-                title="Ersättningskontroll"
-                desc="SAP-artikeldatabasering"
-                tone="primary"
-              />
-            </ErrorBoundary>
+            <div className="hidden sm:block">
+              <ErrorBoundary
+                section="Ersättningskontroll"
+                fallback={<WidgetFallback name="Ersättningskontroll" />}
+              >
+                <QuickCard
+                  to="/ersattningcheck"
+                  icon={X}
+                  title="Ersättningskontroll"
+                  desc="SAP-artikeldatabasering"
+                  tone="primary"
+                />
+              </ErrorBoundary>
+            </div>
           )}
         </div>
       </div>
