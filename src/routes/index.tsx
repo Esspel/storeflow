@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   RefreshCw,
   Box,
+  Camera,
 } from "@/components/icons";
 import type { IconComponent } from "@/components/icons";
 

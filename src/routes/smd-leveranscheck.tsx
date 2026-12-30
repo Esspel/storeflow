@@ -1842,7 +1842,7 @@ function SMDLeveransCheckPage() {
             >
               Klar
             </button>
-          )
+          )}
 
           {/* Barcode scan button on desktop */}
           {step === 2 && !isMobile && (
@@ -1855,39 +1855,44 @@ function SMDLeveransCheckPage() {
 
       {/* Confirmation dialog for incomplete scan when Klar clicked */}
       {showScanConfirm && (
-        <Dialog open onOpenChange={(open) => {
-          if (!open) {
-            setShowScanConfirm(false);
-            setStep(3);
-          }
-        }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Skanning inte full</DialogTitle>
-            <DialogDescription>
-              {allDeliverableCompleted ? "Alla artiklar har skannats" : `${deliverableRows.filter((row) => !isCompleted(row, scannedAmounts[`${selectedOrder}-${row.articleNumber}`] ?? { dfp: 0, kfp: 0 })).length} artiklar kvar att skanna`}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => {
-                setShowScanConfirm(false);
-                setStep(3);
-              }}
-              className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
-            >
-              Bekräfta
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowScanConfirm(false)}
-              className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm text-coop-gray-600 hover:bg-coop-gray-100"
-            >
-              Avbryt
-            </button>
-          </DialogFooter>
-        </DialogContent>
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setShowScanConfirm(false);
+              setStep(3);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Skanning inte full</DialogTitle>
+              <DialogDescription>
+                {allDeliverableCompleted
+                  ? "Alla artiklar har skannats"
+                  : `${deliverableRows.filter((row) => !isCompleted(row, scannedAmounts[`${selectedOrder}-${row.articleNumber}`] ?? { dfp: 0, kfp: 0 })).length} artiklar kvar att skanna`}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowScanConfirm(false);
+                  setStep(3);
+                }}
+                className="rounded-md bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
+              >
+                Bekräfta
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowScanConfirm(false)}
+                className="rounded-md border border-coop-gray-300 px-4 py-2 text-sm text-coop-gray-600 hover:bg-coop-gray-100"
+              >
+                Avbryt
+              </button>
+            </DialogFooter>
+          </DialogContent>
         </Dialog>
       )}
 

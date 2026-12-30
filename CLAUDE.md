@@ -8,19 +8,21 @@
 
 - `.claude/settings.json` = globala behörigheter + MCP-servrar.
 - `.claude/settings.local.json` = projektspecifika behörigheter (eslint, tsc, supabase CLI).
-- Aktiverade plugins: `supabase`, `cloudflare`, `frontend-design`, `code-simplifier`, `anti-slop`, `hookify`, `remember`, `chrome-devtools-mcp`, `typescript-lsp`, `claude-md-management`, `claude-security`, `security-guidance`, `mattpocock-skills`, `superpowers`, `playwright`.
+- Aktiverade plugins: `supabase`, `cloudflare`, `frontend-design`, `code-simplifier`, `anti-slop`, `hookify`, `remember`, `chrome-devtools-mcp`, `typescript-lsp`, `claude-md-management`, `claude-security`, `security-guidance`, `mattpocock-skills`, `superpowers`, `playwright`, `opencode-claude-md`.
 - Använd `Skill` innan större uppgifter — se `.claude/skills/`.
 
 ## Automation (Hooks)
 
 - Kör `npx tsc --noEmit` och `npm run lint` före commit.
+- Typecheck and linting must be run before commit.
+- Run `npm run build` (`vite build && node scripts/post-build.mjs`) **before** committing — verify `dist/` output exists.
 - Validera Supabase-migreringar (tidsstämpel, idempotens, RLS) innan push.
 - Isolerade ändringar i `.claude/worktrees/`.
 - **Worktrees: Ingen worktree ska användas.** Utför alla ändringar direkt i huvudcheckout (`main`), aldrig i `.claude/worktrees/`. Isolering görs genom git-stash eller temporära filer, aldrig genom worktree.
 
 ## Projektstruktur (Kort)
 
-- TanStack Start + React + Supabase. Netlify deployment. Se `docs/adr/`, `docs/agents/`.
+- TanStack Start + React + Supabase. Cloudflare Workers deployment (was Netlify). Se `docs/adr/`, `docs/agents/`.
 
 ## Säkerhet & Kvalitet
 
