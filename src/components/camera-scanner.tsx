@@ -321,7 +321,7 @@ export function CameraScanner({ onScan, onClose }: Props) {
           className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
           aria-label="Stäng"
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5 fill-white" />
         </button>
         <span className="text-sm font-semibold text-coop-vit drop-shadow">Scanna streckkod</span>
         {torchSupported ? (
@@ -333,7 +333,11 @@ export function CameraScanner({ onScan, onClose }: Props) {
             )}
             aria-label="Tänd/släck ficklampa"
           >
-            {torchOn ? <Zap className="h-5 w-5" /> : <ZapOff className="h-5 w-5" />}
+            {torchOn ? (
+              <Zap className="h-5 w-5 fill-white" />
+            ) : (
+              <ZapOff className="h-5 w-5 fill-white" />
+            )}
           </button>
         ) : (
           <div className="h-11 w-11" />
@@ -347,7 +351,7 @@ export function CameraScanner({ onScan, onClose }: Props) {
             <p className="text-sm text-coop-red-200">{error}</p>
           </div>
         ) : (
-          <p className="text-sm text-coop-vit/60">EAN-13 · EAN-8 · Code 128 · QR · med flera</p>
+          <p className="text-sm text-coop-vit">EAN-13 · EAN-8 · Code 128 · QR · med flera</p>
         )}
       </div>
     </div>
