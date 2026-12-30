@@ -3,6 +3,12 @@
   "assets": {
     "directory": "dist/",
     "not_found_handling": "single-page-application",
+    "headers": [
+      {
+        "source": "*.js",
+        "headers": [{ "key": "Content-Type", "value": "application/javascript" }],
+      },
+    ],
   },
   "compatibility_date": "2026-12-01",
 }
