@@ -2415,7 +2415,7 @@ function AccountsPage() {
                     </div>
                     <div className="flex items-center gap-2 mb-2">
                       <h3 className="mt-0 text-base font-semibold">{store.name}</h3>
-                      {store.franchise && (
+                      {store.franchise === true && (
                         <span className="shrink-0 rounded-full bg-coop-orange-200 dark:bg-coop-orange-900/30 px-2 py-0.5 text-[10px] font-semibold text-coop-orange-800 dark:text-coop-orange-400">
                           Franchise
                         </span>
@@ -2501,7 +2501,7 @@ function AccountsPage() {
               Avmarkera alla
             </Button>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <Button
               variant="default"
               size="sm"
@@ -2515,7 +2515,7 @@ function AccountsPage() {
                 setSelectedStoreIds(new Set());
               }}
             >
-              Aktivera valda
+              Aktivera markerade
             </Button>
             <Button
               variant="destructive"
@@ -2530,7 +2530,24 @@ function AccountsPage() {
                 setSelectedStoreIds(new Set());
               }}
             >
-              Inaktivera valda
+              Inaktivera markerade
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={async () => {
+                const keep = selectedStoreIds;
+                for (const store of stores) {
+                  const shouldBeActive = keep.has(store.id);
+                  if (store.is_active !== shouldBeActive) {
+                    await setStoreActive(store.id, shouldBeActive);
+                  }
+                }
+                setStores((prev) => prev.map((s) => ({ ...s, is_active: keep.has(s.id) })));
+                setSelectedStoreIds(new Set());
+              }}
+            >
+              Markerade aktiva, övriga inaktiva
             </Button>
           </div>
         </div>
