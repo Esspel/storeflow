@@ -332,6 +332,12 @@ function AccountsPage() {
   const [bulkEditHiddenPages, setBulkEditHiddenPages] = useState<string[]>([]);
   const [bulkEditSearch, setBulkEditSearch] = useState("");
 
+  // Bulk active/inactive store management
+  const [selectedStoreIds, setSelectedStoreIds] = useState<Set<string>>(new Set());
+  const [bulkStoreMode, setBulkStoreMode] = useState<"select" | "confirm-active">("select");
+  const [storesToKeepActive, setStoresToKeepActive] = useState<Set<string>>(new Set());
+  const { setStoreActive } = useAuth();
+
   useEffect(() => {
     if (authLoading && !hasCheckedAuth) return;
     if (!currentUser) return;
@@ -2365,34 +2371,61 @@ function AccountsPage() {
                     className="relative overflow-hidden rounded-2xl border border-border/60 bg-coop-gray-100 p-5 shadow-[var(--shadow-sm)]"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
-                        <Building2 className="h-5 w-5" />
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                          <Building2 className="h-5 w-5" />
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="rounded-full text-coop-gray-900 hover:text-coop-gray-900"
+                            onClick={() => {
+                              setEditStore({ ...store });
+                              setError("");
+                            }}
+                            aria-label="Redigera butik"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="rounded-full text-coop-gray-900 hover:text-destructive"
+                            onClick={() => setDeleteStore(store)}
+                            aria-label="Ta bort butik"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="rounded-full text-coop-gray-900 hover:text-coop-gray-900"
-                          onClick={() => {
-                            setEditStore({ ...store });
-                            setError("");
+                        <input
+                          type="checkbox"
+                          checked={selectedStoreIds.has(store.id)}
+                          onChange={() => {
+                            const next = new Set(selectedStoreIds);
+                            if (next.has(store.id)) next.delete(store.id);
+                            else next.add(store.id);
+                            setSelectedStoreIds(next);
                           }}
-                          aria-label="Redigera butik"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="rounded-full text-coop-gray-900 hover:text-destructive"
-                          onClick={() => setDeleteStore(store)}
-                          aria-label="Ta bort butik"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                          className="rounded border border-border/60 bg-coop-gray-100 w-4 h-4 text-primary"
+                        />
                       </div>
                     </div>
-                    <h3 className="mt-3 text-base font-semibold">{store.name}</h3>
+                    <div className="flex items-center gap-2 mb-2">
+                      <h3 className="mt-0 text-base font-semibold">{store.name}</h3>
+                      {store.franchise && (
+                        <span className="shrink-0 rounded-full bg-coop-orange-200 dark:bg-coop-orange-900/30 px-2 py-0.5 text-[10px] font-semibold text-coop-orange-800 dark:text-coop-orange-400">
+                          Franchise
+                        </span>
+                      )}
+                      {!store.is_active && (
+                        <span className="shrink-0 rounded-full bg-coop-red-200 dark:bg-coop-red-900/30 px-2 py-0.5 text-[10px] font-semibold text-coop-red-800 dark:text-coop-red-400">
+                          Inaktiv
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-3 space-y-1 text-xs text-coop-gray-900">
                       {store.butiks_nr && (
                         <div className="flex items-center gap-1.5">
@@ -2456,6 +2489,144 @@ function AccountsPage() {
           </TabsContent>
         )}
       </Tabs>
+
+      {/* ──────────────────── BULK STORE MANAGEMENT (outside tabs) ──────────────────── */}
+      {selectedStoreIds.size > 0 && (
+        <div className="mt-6 rounded-xl border border-border/60 bg-coop-gray-100 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-sm font-medium text-coop-gray-900">
+              {selectedStoreIds.size} butik{selectedStoreIds.size !== 1 ? "er" : ""} valda
+            </span>
+            <Button variant="outline" size="sm" onClick={() => setSelectedStoreIds(new Set())}>
+              Avmarkera alla
+            </Button>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              onClick={async () => {
+                for (const id of selectedStoreIds) {
+                  await setStoreActive(id, true);
+                }
+                setStores((prev) =>
+                  prev.map((s) => (selectedStoreIds.has(s.id) ? { ...s, is_active: true } : s)),
+                );
+                setSelectedStoreIds(new Set());
+              }}
+            >
+              Aktivera valda
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={async () => {
+                for (const id of selectedStoreIds) {
+                  await setStoreActive(id, false);
+                }
+                setStores((prev) =>
+                  prev.map((s) => (selectedStoreIds.has(s.id) ? { ...s, is_active: false } : s)),
+                );
+                setSelectedStoreIds(new Set());
+              }}
+            >
+              Inaktivera valda
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* "Vilka ska vara aktiva?" -markera de som ska leva kvar, resten inaktiveras */}
+      {bulkStoreMode === "confirm-active" && (
+        <div className="mt-6 rounded-xl border border-border/60 bg-coop-gray-100 p-4">
+          <h4 className="text-sm font-semibold text-coop-gray-900 mb-3">
+            Markera de butiker som ska förbli aktiva
+          </h4>
+          <p className="text-xs text-coop-gray-900/70 mb-3">
+            Alla butiker som inte är markerade kommer att inaktiveras.
+          </p>
+          <div className="flex gap-2 mb-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setStoresToKeepActive(new Set(stores.map((s) => s.id)));
+                setSelectedStoreIds(new Set(stores.map((s) => s.id)));
+              }}
+            >
+              Markera alla
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setStoresToKeepActive(new Set());
+                setSelectedStoreIds(new Set());
+              }}
+            >
+              Avmarkera alla
+            </Button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {stores.map((store) => (
+              <label
+                key={store.id}
+                className="flex items-center gap-2 rounded border border-border/60 bg-coop-gray-100 p-3 cursor-pointer hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  checked={storesToKeepActive.has(store.id)}
+                  onChange={() => {
+                    const next = new Set(storesToKeepActive);
+                    if (next.has(store.id)) next.delete(store.id);
+                    else next.add(store.id);
+                    setStoresToKeepActive(next);
+                  }}
+                  className="rounded border border-border/60 bg-coop-gray-100 w-4 h-4 text-primary"
+                />
+                <span className="text-sm text-coop-gray-900 truncate">{store.name}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-4 flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => setBulkStoreMode("select")}>
+              Avbryt
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={async () => {
+                const keepIds = storesToKeepActive;
+                for (const store of stores) {
+                  const shouldBeActive = keepIds.has(store.id);
+                  if (store.is_active !== shouldBeActive) {
+                    await setStoreActive(store.id, shouldBeActive);
+                  }
+                }
+                setStores((prev) =>
+                  prev.map((s) => ({
+                    ...s,
+                    is_active: keepIds.has(s.id),
+                  })),
+                );
+                setStoresToKeepActive(new Set());
+                setBulkStoreMode("select");
+              }}
+            >
+              Bekräfta aktiva butiker
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <button
+        onClick={() => setBulkStoreMode("confirm-active")}
+        className="mt-6 text-xs text-primary hover:underline"
+      >
+        {bulkStoreMode === "select"
+          ? "Välj vilka butiker som ska vara aktiva (resten inaktiveras)"
+          : "Tillbaka till val"}
+      </button>
 
       {/* ──────────────────── DIALOGS ──────────────────── */}
 

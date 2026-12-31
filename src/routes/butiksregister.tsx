@@ -13,7 +13,6 @@ import {
   X,
 } from "@/components/icons";
 import { supabase, type Store as StoreType } from "@/lib/supabase";
-import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 
@@ -35,13 +34,7 @@ function Field({ label, value }: { label: string; value: string | null | undefin
   );
 }
 
-function StoreCard({
-  store,
-  onToggleActive,
-}: {
-  store: StoreType;
-  onToggleActive: (id: string, active: boolean) => void;
-}) {
+function StoreCard({ store }: { store: StoreType }) {
   const [expanded, setExpanded] = useState(false);
 
   const hasExtra = !!(
@@ -100,15 +93,6 @@ function StoreCard({
             >
               UUID: {store.id}
             </button>
-            <div className="mt-3 flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={store.is_active}
-                onChange={() => onToggleActive(store.id, !store.is_active)}
-                className="rounded border border-border/60 bg-coop-gray-100 w-4 h-4"
-              />
-              <span className="text-xs text-coop-gray-900">Aktiv</span>
-            </div>
           </div>
         </div>
 
@@ -212,15 +196,6 @@ function ButiksregisterPage() {
   const [search, setSearch] = useState("");
   const [filterDistrikt, setFilterDistrikt] = useState("");
   const [filterBolag, setFilterBolag] = useState("");
-  const [selectedStores, setSelectedStores] = useState<string[]>([]);
-  const { setStoreActive } = useAuth();
-
-  const toggleStore = (id: string, active: boolean) => {
-    setStores((prev) => prev.map((s) => (s.id === id ? { ...s, is_active: active } : s)));
-    setSelectedStores((prev) => (prev.includes(id) && !active ? [] : [...prev, id]));
-    void setStoreActive(id, active);
-  };
-
   useEffect(() => {
     supabase
       .from("stores")
@@ -250,12 +225,11 @@ function ButiksregisterPage() {
       (s.distrikt_namn && s.distrikt_namn.toLowerCase().includes(q)) ||
       (s.bolag && s.bolag.toLowerCase().includes(q)) ||
       (s.postadress && s.postadress.toLowerCase().includes(q)) ||
-      (s.kommun && s.kommun.toLowerCase().includes(q)) ||
-      s.is_active
+      (s.kommun && s.kommun.toLowerCase().includes(q))
     );
   });
 
-  const hasFilters = search || filterDistrikt || filterBolag || selectedStores.length > 0;
+  const hasFilters = search || filterDistrikt || filterBolag;
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-6 md:px-8 md:py-10">
@@ -391,18 +365,11 @@ function ButiksregisterPage() {
               Rensa filter
             </button>
           )}
-          {selectedStores.length > 0 && (
-            <ul className="mt-6 space-y-1">
-              {selectedStores.map((id) => (
-                <li key={id}>{id}</li>
-              ))}
-            </ul>
-          )}
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((store) => (
-            <StoreCard key={store.id} store={store} onToggleActive={toggleStore} />
+            <StoreCard key={store.id} store={store} />
           ))}
         </div>
       )}

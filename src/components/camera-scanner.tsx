@@ -320,41 +320,37 @@ export function CameraScanner({ onScan, onClose }: Props) {
         ))}
       </div>
 
-      {!scanning && (
-        <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
+      <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
+        <button
+          onClick={() => {
+            stopStream();
+            onClose();
+          }}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
+          aria-label="Stäng"
+        >
+          <X className="h-5 w-5 fill-white" />
+        </button>
+        <span className="text-base font-semibold text-coop-vit drop-shadow">Scanna streckkod</span>
+        {torchSupported ? (
           <button
-            onClick={() => {
-              stopStream();
-              onClose();
-            }}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
-            aria-label="Stäng"
+            onClick={toggleTorch}
+            className={cn(
+              "flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-95",
+              torchOn ? "bg-coop-yellow-400 text-coop-yellow-900" : "bg-coop-vit/10 text-coop-vit",
+            )}
+            aria-label="Tänd/släck ficklampa"
           >
-            <X className="h-5 w-5 fill-white" />
+            {torchOn ? (
+              <Zap className="h-5 w-5 fill-white" />
+            ) : (
+              <ZapOff className="h-5 w-5 fill-white" />
+            )}
           </button>
-          <span className="text-sm font-semibold text-coop-vit drop-shadow">Scanna streckkod</span>
-          {torchSupported ? (
-            <button
-              onClick={toggleTorch}
-              className={cn(
-                "flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-95",
-                torchOn
-                  ? "bg-coop-yellow-400 text-coop-yellow-900"
-                  : "bg-coop-vit/10 text-coop-vit",
-              )}
-              aria-label="Tänd/släck ficklampa"
-            >
-              {torchOn ? (
-                <Zap className="h-5 w-5 fill-white" />
-              ) : (
-                <ZapOff className="h-5 w-5 fill-white" />
-              )}
-            </button>
-          ) : (
-            <div className="h-11 w-11" />
-          )}
-        </div>
-      )}
+        ) : (
+          <div className="h-11 w-11" />
+        )}
+      </div>
 
       {/* Undre informationstext */}
       <div className="relative z-10 mt-auto px-6 pb-12 text-center pb-safe">
@@ -362,11 +358,7 @@ export function CameraScanner({ onScan, onClose }: Props) {
           <div className="rounded-2xl border border-coop-red-400/30 bg-coop-red-500/20 px-4 py-3 backdrop-blur-md">
             <p className="text-sm text-coop-red-200">{error}</p>
           </div>
-        ) : (
-          <div className="text-sm text-coop-vit">
-            <p className="text-sm text-coop-vit">Scanna streckkod</p>
-          </div>
-        )}
+        ) : null}
       </div>
     </div>
   );
