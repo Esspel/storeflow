@@ -793,3 +793,9 @@ body {
 .border-coop-morkgron {
   border-color: var(--coop-morkgron);
 }
+
+/* Hide app chrome while camera scanner is active */
+body.scanner-active header,
+body.scanner-active nav {
+  display: none !important;
+}

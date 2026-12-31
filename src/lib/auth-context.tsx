@@ -29,6 +29,8 @@ type AuthContextType = {
   userStores: Store[];
   activeStore: Store | null;
   setActiveStore: (store: Store | null) => Promise<void>;
+  setStoreActive: (id: string, active: boolean) => Promise<void>;
+  getActiveStores: () => Promise<string[]>;
   effectiveStore: Store | null;
   isFirstLogin: boolean;
   showFirstTimeSetup: boolean;
@@ -118,6 +120,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const stores = (data ?? []) as Store[];
       setUserStores(stores);
+      if (activeStore && !stores.some((s) => s.id === activeStore.id && s.is_active)) {
+        setActiveStoreState(null);
+      }
       return stores;
     }
 
@@ -139,6 +144,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .filter((s): s is Store => Boolean(s));
 
     setUserStores(stores);
+    if (activeStore && !stores.some((s) => s.id === activeStore.id && s.is_active)) {
+      setActiveStoreState(null);
+    }
     return stores;
   }, []);
 
@@ -330,6 +338,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user],
   );
 
+  const setStoreActive = useCallback(async (id: string, active: boolean) => {
+    const { error } = await supabase.from("stores").update({ is_active: active }).eq("id", id);
+    if (error) {
+      console.error("Fel vid uppdatering av butiksstatus:", error.message);
+    }
+  }, []);
+
+  const getActiveStores = useCallback(async (): Promise<string[]> => {
+    const { data, error } = await supabase.from("stores").select("id").eq("is_active", true);
+    if (error) throw error;
+    return (data ?? []).map((s: { id: string }) => s.id);
+  }, []);
+
   // Absolute session timeout: check every 60s whether the local limit has passed
   useEffect(() => {
     const CHECK_INTERVAL_MS = 60_000;
@@ -476,6 +497,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userStores,
       activeStore,
       setActiveStore,
+      setStoreActive,
+      getActiveStores,
       effectiveStore,
       isFirstLogin,
       showFirstTimeSetup,
@@ -500,6 +523,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userStores,
       activeStore,
       setActiveStore,
+      setStoreActive,
+      getActiveStores,
       effectiveStore,
       isFirstLogin,
       showFirstTimeSetup,

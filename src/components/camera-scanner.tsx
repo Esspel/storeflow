@@ -52,6 +52,15 @@ export function CameraScanner({ onScan, onClose }: Props) {
   const [useNative, setUseNative] = useState(false);
   const detectorRef = useRef<InstanceType<NonNullable<typeof window.BarcodeDetector>> | null>(null);
 
+  useEffect(() => {
+    if (scanning) {
+      document.body.classList.add("scanner-active");
+    } else {
+      document.body.classList.remove("scanner-active");
+    }
+    return () => document.body.classList.remove("scanner-active");
+  }, [scanning]);
+
   const stopStream = useCallback(() => {
     if (animRef.current) {
       cancelAnimationFrame(animRef.current);
@@ -311,38 +320,41 @@ export function CameraScanner({ onScan, onClose }: Props) {
         ))}
       </div>
 
-      {/* Header with close button */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
-        <button
-          onClick={() => {
-            stopStream();
-            onClose();
-          }}
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
-          aria-label="Stäng"
-        >
-          <X className="h-5 w-5 fill-white" />
-        </button>
-        <span className="text-sm font-semibold text-coop-vit drop-shadow">Scanna streckkod</span>
-        {torchSupported ? (
+      {!scanning && (
+        <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
           <button
-            onClick={toggleTorch}
-            className={cn(
-              "flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-95",
-              torchOn ? "bg-coop-yellow-400 text-coop-yellow-900" : "bg-coop-vit/10 text-coop-vit",
-            )}
-            aria-label="Tänd/släck ficklampa"
+            onClick={() => {
+              stopStream();
+              onClose();
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
+            aria-label="Stäng"
           >
-            {torchOn ? (
-              <Zap className="h-5 w-5 fill-white" />
-            ) : (
-              <ZapOff className="h-5 w-5 fill-white" />
-            )}
+            <X className="h-5 w-5 fill-white" />
           </button>
-        ) : (
-          <div className="h-11 w-11" />
-        )}
-      </div>
+          <span className="text-sm font-semibold text-coop-vit drop-shadow">Scanna streckkod</span>
+          {torchSupported ? (
+            <button
+              onClick={toggleTorch}
+              className={cn(
+                "flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-95",
+                torchOn
+                  ? "bg-coop-yellow-400 text-coop-yellow-900"
+                  : "bg-coop-vit/10 text-coop-vit",
+              )}
+              aria-label="Tänd/släck ficklampa"
+            >
+              {torchOn ? (
+                <Zap className="h-5 w-5 fill-white" />
+              ) : (
+                <ZapOff className="h-5 w-5 fill-white" />
+              )}
+            </button>
+          ) : (
+            <div className="h-11 w-11" />
+          )}
+        </div>
+      )}
 
       {/* Undre informationstext */}
       <div className="relative z-10 mt-auto px-6 pb-12 text-center pb-safe">
@@ -351,7 +363,9 @@ export function CameraScanner({ onScan, onClose }: Props) {
             <p className="text-sm text-coop-red-200">{error}</p>
           </div>
         ) : (
-          <p className="text-sm text-coop-vit">EAN-13 · EAN-8 · Code 128 · QR · med flera</p>
+          <div className="text-sm text-coop-vit">
+            <p className="text-sm text-coop-vit">Scanna streckkod</p>
+          </div>
         )}
       </div>
     </div>

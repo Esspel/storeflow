@@ -74,7 +74,9 @@ export function GlobalStoreSelector({ inline = false }: GlobalStoreSelectorProps
 
   if (!hasMultiple) return null;
 
-  const stores = isAboveStore && allStores.length > 0 ? allStores : userStores;
+  const stores = (isAboveStore && allStores.length > 0 ? allStores : userStores).filter(
+    (s) => s.is_active,
+  );
   const filtered = search.trim()
     ? stores.filter(
         (s) =>
