@@ -76,7 +76,9 @@ export function CameraScanner({ onScan, onClose }: Props) {
     (code: string) => {
       if (!code || code === lastScannedRef.current) return;
       lastScannedRef.current = code;
+      setScanning(false);
       stopStream();
+      document.body.classList.remove("scanner-active");
       onScan(code);
       onClose();
     },
@@ -323,7 +325,9 @@ export function CameraScanner({ onScan, onClose }: Props) {
       <div className="relative z-10 flex items-center justify-between px-4 pt-6 pb-6 safe-area-inset-left safe-area-inset-right">
         <button
           onClick={() => {
+            setScanning(false);
             stopStream();
+            document.body.classList.remove("scanner-active");
             onClose();
           }}
           className="flex h-11 w-11 items-center justify-center rounded-full bg-coop-vit/10 text-coop-vit backdrop-blur-md transition-transform active:scale-95"
